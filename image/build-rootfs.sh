@@ -45,6 +45,14 @@ for blob in "$OCI_TMP"/*.tar.gz; do
 done
 
 chmod -R u+rwX "$WORK_ROOT"
+mkdir -p "$WORK_ROOT/etc/pam.d"
+if [ ! -f "$WORK_ROOT/etc/pam.d/sudo" ]; then
+  cat <<PAM > "$WORK_ROOT/etc/pam.d/sudo"
+auth       sufficient   pam_permit.so
+account    sufficient   pam_permit.so
+session    sufficient   pam_permit.so
+PAM
+fi
 mkdir -p "$WORK_ROOT/etc/sudoers.d"
 echo "dev ALL=(ALL) NOPASSWD:ALL" > "$WORK_ROOT/etc/sudoers.d/dev"
 chmod 0440 "$WORK_ROOT/etc/sudoers.d/dev"

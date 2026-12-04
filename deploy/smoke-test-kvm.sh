@@ -53,7 +53,10 @@ if [ "$SSH_READY" -ne 1 ]; then
   exit 1
 fi
 
-./bin/openmachine ssh demo -- "uname -a && id && sudo -n true && mountpoint -q /home/dev"
+./bin/openmachine ssh demo -- "uname -a"
+./bin/openmachine ssh demo -- "id"
+./bin/openmachine ssh demo -- "mountpoint /home/dev"
+./bin/openmachine ssh demo -- "sudo -n id" 
 
 echo "==> 3. Hibernating workspace 'demo' to snapshot..."
 ./bin/openmachine hibernate demo
