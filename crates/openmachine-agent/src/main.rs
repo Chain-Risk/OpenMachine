@@ -116,6 +116,47 @@ fn inject_ssh_authorized_keys(ssh_dir: &Path) {
 }
 
 #[cfg(target_os = "linux")]
+fn bring_up_loopback() {
+    use nix::libc;
+    use std::mem::zeroed;
+    unsafe {
+        let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
+        if fd < 0 {
+            eprintln!("[net] failed to open socket for lo");
+            return;
+        }
+        let mut ifr: libc::ifreq = zeroed();
+        ifr.ifr_name[0] = b'l' as libc::c_char;
+        ifr.ifr_name[1] = b'o' as libc::c_char;
+
+        let mut addr: libc::sockaddr_in = zeroed();
+        addr.sin_family = libc::AF_INET as libc::sa_family_t;
+        addr.sin_addr.s_addr = u32::from_be_bytes([127, 0, 0, 1]).to_be();
+        std::ptr::copy_nonoverlapping(
+            &addr as *const libc::sockaddr_in as *const u8,
+            &mut ifr.ifr_ifru.ifru_addr as *mut libc::sockaddr as *mut u8,
+            std::mem::size_of::<libc::sockaddr_in>(),
+        );
+        let rc_addr = libc::ioctl(fd, libc::SIOCSIFADDR as _, &ifr);
+
+        let mut mask: libc::sockaddr_in = zeroed();
+        mask.sin_family = libc::AF_INET as libc::sa_family_t;
+        mask.sin_addr.s_addr = u32::from_be_bytes([255, 0, 0, 0]).to_be();
+        std::ptr::copy_nonoverlapping(
+            &mask as *const libc::sockaddr_in as *const u8,
+            &mut ifr.ifr_ifru.ifru_netmask as *mut libc::sockaddr as *mut u8,
+            std::mem::size_of::<libc::sockaddr_in>(),
+        );
+        let rc_mask = libc::ioctl(fd, libc::SIOCSIFNETMASK as _, &ifr);
+
+        ifr.ifr_ifru.ifru_flags = (libc::IFF_UP | libc::IFF_LOOPBACK | libc::IFF_RUNNING) as libc::c_short;
+        let rc_flags = libc::ioctl(fd, libc::SIOCSIFFLAGS as _, &ifr);
+        libc::close(fd);
+        eprintln!("[net] configured lo 127.0.0.1/8 (addr={rc_addr}, mask={rc_mask}, flags={rc_flags})");
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn bootstrap_guest_os() {
     use nix::mount::{mount, MsFlags};
     use nix::unistd::{chown, getpid, Gid, Uid};
@@ -170,12 +211,7 @@ fn bootstrap_guest_os() {
         }
     }
     let _ = fs::write("/proc/sys/kernel/hostname", "openmachine\n");
-    let _ = std::process::Command::new("ip")
-        .args(["addr", "add", "127.0.0.1/8", "dev", "lo"])
-        .status();
-    let _ = std::process::Command::new("ip")
-        .args(["link", "set", "lo", "up"])
-        .status();
+    bring_up_loopback();
 
     // Mount persistent /home/dev block volume if attached (/dev/vdb)
     let dev = Path::new("/dev/vdb");
