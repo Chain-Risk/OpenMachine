@@ -32,6 +32,7 @@ echo "==> 1. Cold-booting workspace 'demo'..."
 echo "==> 2. Forwarding SSH over AF_VSOCK -> 127.0.0.1:2222..."
 ./bin/openmachine forward demo 127.0.0.1:2222
 
+sleep 2
 echo "==> 3. Hibernating workspace 'demo' to snapshot..."
 ./bin/openmachine hibernate demo
 ./bin/openmachine status demo

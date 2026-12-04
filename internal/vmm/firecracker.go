@@ -75,7 +75,7 @@ return fmt.Errorf("open firecracker log: %w", err)
 }
 fc.logOut = logFile
 
-fc.proc = exec.CommandContext(ctx, firecrackerBin, "--api-sock", fc.cfg.SocketPath)
+fc.proc = exec.Command(firecrackerBin, "--api-sock", fc.cfg.SocketPath)
 fc.proc.Stdout = logFile
 fc.proc.Stderr = logFile
 if err := fc.proc.Start(); err != nil {
