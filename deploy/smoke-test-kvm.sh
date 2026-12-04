@@ -6,29 +6,33 @@ if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
   exit 1
 fi
 
+mkdir -p /tmp/openmachine-smoke
 TMP_KEY_DIR=$(mktemp -d)
 ssh-keygen -q -t ed25519 -N "" -f "$TMP_KEY_DIR/id_ed25519"
 export OPENMACHINE_SSH_PUBKEY
 OPENMACHINE_SSH_PUBKEY=$(cat "$TMP_KEY_DIR/id_ed25519.pub")
-
-eval "$(ssh-agent -s)" >/dev/null
-ssh-add "$TMP_KEY_DIR/id_ed25519" 2>/dev/null
+export OPENMACHINE_SSH_IDENTITY="$TMP_KEY_DIR/id_ed25519"
 
 ./bin/openmachine-hostd \
   -data-dir=/tmp/openmachine-smoke \
   -rootfs=image/out/dev-x86_64/rootfs.ext4 \
   -kernel=image/out/vmlinux.bin \
-  -firecracker=bin/firecracker &
+  -firecracker=bin/firecracker >/tmp/openmachine-smoke/hostd.log 2>&1 &
 HOSTD_PID=$!
 
 cleanup() {
   local rc=$?
-  if [ "$rc" -ne 0 ] && [ -f /tmp/openmachine-smoke/workspaces/demo/firecracker.log ]; then
-    echo "=== Firecracker Serial Console Log ===" >&2
-    cat /tmp/openmachine-smoke/workspaces/demo/firecracker.log >&2 || true
+  if [ "$rc" -ne 0 ]; then
+    if [ -f /tmp/openmachine-smoke/hostd.log ]; then
+      echo "=== openmachine-hostd Log ===" >&2
+      cat /tmp/openmachine-smoke/hostd.log >&2 || true
+    fi
+    if [ -f /tmp/openmachine-smoke/workspaces/demo/firecracker.log ]; then
+      echo "=== Firecracker Serial Console Log ===" >&2
+      cat /tmp/openmachine-smoke/workspaces/demo/firecracker.log >&2 || true
+    fi
   fi
   kill "$HOSTD_PID" 2>/dev/null || true
-  ssh-agent -k >/dev/null 2>&1 || true
   rm -rf /tmp/openmachine-smoke "$TMP_KEY_DIR"
 }
 trap cleanup EXIT
@@ -41,7 +45,7 @@ echo "==> 1. Cold-booting workspace 'demo'..."
 echo "==> 2. Connecting via 'openmachine ssh demo' and verifying guest OS..."
 SSH_READY=0
 for _ in $(seq 1 20); do
-  if ./bin/openmachine ssh demo -- "true" 2>/dev/null; then
+  if ./bin/openmachine ssh demo -- "true"; then
     SSH_READY=1
     break
   fi
@@ -49,14 +53,13 @@ for _ in $(seq 1 20); do
 done
 if [ "$SSH_READY" -ne 1 ]; then
   echo "ERROR: SSH handshake into guest OS timed out" >&2
-  ./bin/openmachine ssh demo -- "true" || true
   exit 1
 fi
 
 ./bin/openmachine ssh demo -- "uname -a"
 ./bin/openmachine ssh demo -- "id"
 ./bin/openmachine ssh demo -- "mountpoint /home/dev"
-./bin/openmachine ssh demo -- "sudo -n id" 
+./bin/openmachine ssh demo -- "sudo -n id"
 
 echo "==> 3. Hibernating workspace 'demo' to snapshot..."
 ./bin/openmachine hibernate demo
