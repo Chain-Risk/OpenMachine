@@ -3,9 +3,11 @@ package lifecycle
 import (
 "bufio"
 "context"
+"encoding/base64"
 "encoding/json"
 "fmt"
 "net"
+"os"
 "path/filepath"
 "strings"
 "sync"
@@ -56,6 +58,25 @@ nextCID:        3,
 }
 }
 
+func resolveHostSSHPubKeyB64() string {
+if raw := strings.TrimSpace(os.Getenv("OPENMACHINE_SSH_PUBKEY")); raw != "" {
+return base64.StdEncoding.EncodeToString([]byte(raw))
+}
+home, err := os.UserHomeDir()
+if err != nil {
+return ""
+}
+for _, name := range []string{"id_ed25519.pub", "id_rsa.pub"} {
+data, err := os.ReadFile(filepath.Join(home, ".ssh", name))
+if err == nil {
+if trimmed := strings.TrimSpace(string(data)); trimmed != "" {
+return base64.StdEncoding.EncodeToString([]byte(trimmed))
+}
+}
+}
+return ""
+}
+
 // StartOrWake boots a workspace from snapshot if available, otherwise performs a cold boot.
 func (m *Manager) StartOrWake(ctx context.Context, workspaceID string, cfg config.WorkspaceConfig) (*WorkspaceRuntime, error) {
 m.mu.Lock()
@@ -72,12 +93,18 @@ if err != nil {
 return nil, err
 }
 
+bootArgs := "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/sbin/openmachine-agent"
+if pubB64 := resolveHostSSHPubKeyB64(); pubB64 != "" {
+bootArgs += " openmachine.pubkey=" + pubB64
+}
+
 fc := vmm.NewFirecrackerClient(vmm.VMConfig{
 WorkspaceID: workspaceID,
 SocketPath:  filepath.Join(disks.WorkDir, "firecracker.sock"),
 VsockUDS:    filepath.Join(disks.WorkDir, "vsock.sock"),
 GuestCID:    cid,
 KernelPath:  m.kernelPath,
+BootArgs:    bootArgs,
 RootFSPath:  disks.RootFSPath,
 HomeVolPath: disks.HomeVolPath,
 VCPUCount:   2,

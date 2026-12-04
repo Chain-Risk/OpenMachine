@@ -9,6 +9,7 @@ contents:
     - apk-tools
     - busybox
     - bash
+- sudo
     - openssh-server
     - openssh
     - ca-certificates-bundle

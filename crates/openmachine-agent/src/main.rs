@@ -1,19 +1,23 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::Stdio;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpStream, UnixListener};
 use tokio::process::Command;
+use tokio::signal::unix::{signal, SignalKind};
 use tokio_vsock::{VsockAddr, VsockListener, VMADDR_CID_ANY};
 
 const CONTROL_PORT: u32 = 5000;
 const SSH_PORT: u32 = 2222;
 const DESKTOP_PORT: u32 = 5900;
+
+static LAST_ACTIVE: Mutex<Option<Instant>> = Mutex::new(None);
 
 #[derive(Debug, Serialize, Deserialize)]
 struct ControlMessage {
@@ -34,6 +38,81 @@ struct GuestTelemetry {
     listening_ports: Vec<u16>,
     matching_processes: Vec<String>,
     idle_seconds: u64,
+}
+
+fn decode_base64_str(input: &str) -> Option<String> {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for &b in input.trim().as_bytes() {
+        if b == b'=' {
+            break;
+        }
+        let val = TABLE.iter().position(|&c| c == b)? as u32;
+        buf = (buf << 6) | val;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn inject_ssh_authorized_keys(ssh_dir: &Path) {
+    let mut keys: Vec<String> = Vec::new();
+
+    if let Ok(cmdline) = fs::read_to_string("/proc/cmdline") {
+        for token in cmdline.split_whitespace() {
+            if let Some(encoded) = token.strip_prefix("openmachine.pubkey=") {
+                if let Some(decoded) = decode_base64_str(encoded) {
+                    let trimmed = decoded.trim();
+                    if !trimmed.is_empty() {
+                        keys.push(trimmed.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    if let Ok(baked) = fs::read_to_string("/etc/openmachine/authorized_keys") {
+        for line in baked.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                keys.push(trimmed.to_string());
+            }
+        }
+    }
+
+    if keys.is_empty() {
+        return;
+    }
+
+    let auth_path = ssh_dir.join("authorized_keys");
+    let mut existing = fs::read_to_string(&auth_path).unwrap_or_default();
+    let mut updated = false;
+    for key in keys {
+        if !existing.lines().any(|l| l.trim() == key) {
+            if !existing.is_empty() && !existing.ends_with('\n') {
+                existing.push('\n');
+            }
+            existing.push_str(&key);
+            existing.push('\n');
+            updated = true;
+        }
+    }
+
+    if updated && fs::write(&auth_path, existing).is_ok() {
+        #[cfg(target_os = "linux")]
+        {
+            use nix::unistd::{chown, Gid, Uid};
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&auth_path, fs::Permissions::from_mode(0o600));
+            let _ = chown(&auth_path, Some(Uid::from_raw(1000)), Some(Gid::from_raw(1000)));
+        }
+        eprintln!("[auth] updated /home/dev/.ssh/authorized_keys");
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -70,6 +149,7 @@ fn bootstrap_guest_os() {
         Some("gid=5,mode=620"),
     );
     let _ = fs::create_dir_all("/run/sshd");
+    let _ = fs::write("/proc/sys/kernel/hostname", "openmachine\n");
 
     // Mount persistent /home/dev block volume if attached (/dev/vdb)
     let dev = Path::new("/dev/vdb");
@@ -87,6 +167,7 @@ fn bootstrap_guest_os() {
         let _ = fs::create_dir_all(&ssh_dir);
         let _ = chown(target, Some(Uid::from_raw(1000)), Some(Gid::from_raw(1000)));
         let _ = chown(&ssh_dir, Some(Uid::from_raw(1000)), Some(Gid::from_raw(1000)));
+        inject_ssh_authorized_keys(&ssh_dir);
         eprintln!("[storage] persistent /home/dev mounted");
     }
 }
@@ -95,6 +176,27 @@ fn bootstrap_guest_os() {
 fn bootstrap_guest_os() {
     eprintln!("[init] non-Linux host detected; running guest agent in local dev mode");
 }
+
+#[cfg(target_os = "linux")]
+async fn reap_zombies() {
+    use nix::sys::wait::{waitpid, WaitPidFlag};
+    use nix::unistd::{getpid, Pid};
+
+    if getpid().as_raw() != 1 {
+        return;
+    }
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        while let Ok(status) = waitpid(Pid::from_raw(-1), Some(WaitPidFlag::WNOHANG)) {
+            if status == nix::sys::wait::WaitStatus::StillAlive {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn reap_zombies() {}
 
 async fn supervise_process(name: &'static str, bin: &'static str, args: &'static [&'static str]) {
     if !Path::new(bin).exists() {
@@ -143,6 +245,63 @@ async fn start_desktop_session() {
     }
 }
 
+fn parse_proc_net_ports(path: &str, ports: &mut BTreeSet<u16>, active_established: &mut usize) {
+    let Ok(content) = fs::read_to_string(path) else {
+        return;
+    };
+    for line in content.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 4 {
+            continue;
+        }
+        let state = cols[3];
+        if state == "0A" {
+            if let Some((_, hex_port)) = cols[1].split_once(':') {
+                if let Ok(port) = u16::from_str_radix(hex_port, 16) {
+                    if port != 22 {
+                        ports.insert(port);
+                    }
+                }
+            }
+        } else if state == "01" {
+            *active_established += 1;
+        }
+    }
+}
+
+fn scan_user_processes() -> Vec<String> {
+    const SYSTEM_PROCS: &[&str] = &[
+        "openmachine-age",
+        "sshd",
+        "chronyd",
+        "kthreadd",
+        "rcu_gp",
+        "kworker",
+    ];
+    let mut found = BTreeSet::new();
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return vec![];
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let pid_str = name.to_string_lossy();
+        if !pid_str.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let comm_path = entry.path().join("comm");
+        if let Ok(comm) = fs::read_to_string(comm_path) {
+            let proc_name = comm.trim();
+            if !proc_name.is_empty()
+                && !proc_name.starts_with("kworker")
+                && !SYSTEM_PROCS.contains(&proc_name)
+            {
+                found.insert(proc_name.to_string());
+            }
+        }
+    }
+    found.into_iter().take(16).collect()
+}
+
 fn collect_telemetry() -> GuestTelemetry {
     let active_pty_count = fs::read_dir("/dev/pts")
         .map(|entries| {
@@ -158,13 +317,34 @@ fn collect_telemetry() -> GuestTelemetry {
         .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
         .unwrap_or(0.0);
 
+    let mut ports = BTreeSet::new();
+    let mut active_established = 0;
+    parse_proc_net_ports("/proc/net/tcp", &mut ports, &mut active_established);
+    parse_proc_net_ports("/proc/net/tcp6", &mut ports, &mut active_established);
+
+    let listening_ports: Vec<u16> = ports.into_iter().collect();
+    let matching_processes = scan_user_processes();
+
+    let is_busy = active_pty_count > 0
+        || active_established > 0
+        || !listening_ports.is_empty()
+        || cpu_load_1m > 0.20;
+
+    let now = Instant::now();
+    let mut guard = LAST_ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+    let last = guard.get_or_insert(now);
+    if is_busy {
+        *last = now;
+    }
+    let idle_seconds = now.saturating_duration_since(*last).as_secs();
+
     GuestTelemetry {
         active_pty_count,
         active_vnc_clients: 0,
         cpu_load_1m,
-        listening_ports: vec![],
-        matching_processes: vec![],
-        idle_seconds: 0,
+        listening_ports,
+        matching_processes,
+        idle_seconds,
     }
 }
 
@@ -250,6 +430,7 @@ async fn main() {
 
     let profile = env::var("OPENMACHINE_PROFILE").unwrap_or_else(|_| "wolfi-dev-base".into());
 
+    tokio::spawn(reap_zombies());
     tokio::spawn(supervise_process("chronyd", "/usr/bin/chronyd", &["-d"]));
     tokio::spawn(supervise_process("sshd", "/usr/bin/sshd", &["-D", "-e"]));
 
@@ -259,6 +440,21 @@ async fn main() {
 
     tokio::spawn(bridge_vsock_to_tcp(SSH_PORT, "127.0.0.1:22"));
     tokio::spawn(bridge_vsock_to_tcp(DESKTOP_PORT, "127.0.0.1:5900"));
+
+    tokio::spawn(async {
+        if let (Ok(mut sigterm), Ok(mut sigint)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+        ) {
+            tokio::select! {
+                _ = sigterm.recv() => eprintln!("[init] SIGTERM received, flushing disks..."),
+                _ = sigint.recv() => eprintln!("[init] SIGINT received, flushing disks..."),
+            }
+            #[cfg(target_os = "linux")]
+            nix::unistd::sync();
+            std::process::exit(0);
+        }
+    });
 
     if let Ok(vsock_ln) = VsockListener::bind(VsockAddr::new(VMADDR_CID_ANY, CONTROL_PORT)) {
         eprintln!("[control] listening on AF_VSOCK:{CONTROL_PORT}");
@@ -275,5 +471,23 @@ async fn main() {
             let (r, w) = tokio::io::split(stream);
             tokio::spawn(handle_control_stream(r, w));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_decode_base64_str() {
+        let encoded = "c3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUh0ZXN0IGRldkBvcGVubWFjaGluZQ==";
+        let decoded = decode_base64_str(encoded).expect("valid base64");
+        assert_eq!(decoded, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHtest dev@openmachine");
+    }
+
+    #[test]
+    fn test_collect_telemetry_runs() {
+        let t = collect_telemetry();
+        assert!(t.idle_seconds <= 5);
     }
 }

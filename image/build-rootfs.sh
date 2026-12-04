@@ -44,6 +44,13 @@ for blob in "$OCI_TMP"/*.tar.gz; do
   tar --exclude="./dev/*" --exclude="dev/*" -xzf "$blob" -C "$WORK_ROOT"
 done
 
+mkdir -p "$WORK_ROOT/etc/sudoers.d"
+echo "dev ALL=(ALL) NOPASSWD:ALL" > "$WORK_ROOT/etc/sudoers.d/dev"
+chmod 0440 "$WORK_ROOT/etc/sudoers.d/dev"
+if [ -f "$WORK_ROOT/etc/shadow" ]; then
+  sed -i "s/^dev:!:/dev:*:/" "$WORK_ROOT/etc/shadow"
+fi
+
 mkdir -p "$WORK_ROOT/etc/ssh/sshd_config.d"
 cp "$SCRIPT_DIR/sshd_openmachine.conf" "$WORK_ROOT/etc/ssh/sshd_config.d/openmachine.conf"
 
