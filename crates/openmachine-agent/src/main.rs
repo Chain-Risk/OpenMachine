@@ -149,6 +149,17 @@ fn bootstrap_guest_os() {
         Some("gid=5,mode=620"),
     );
     let _ = fs::create_dir_all("/run/sshd");
+    let _ = fs::create_dir_all("/var/empty");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = chown("/var/empty", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
+        let _ = fs::set_permissions("/var/empty", fs::Permissions::from_mode(0o755));
+        let _ = chown("/etc/sudoers.d/dev", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
+        let _ = chown("/etc/sudoers.d", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
+        let _ = chown("/etc/sudoers", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
+        let _ = chown("/usr/bin/sudo", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
+        let _ = fs::set_permissions("/usr/bin/sudo", fs::Permissions::from_mode(0o4755));
+    }
     let _ = fs::write("/proc/sys/kernel/hostname", "openmachine\n");
 
     // Mount persistent /home/dev block volume if attached (/dev/vdb)
