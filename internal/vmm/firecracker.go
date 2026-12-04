@@ -45,7 +45,7 @@ if cfg.GuestCID < 3 {
 cfg.GuestCID = 3
 }
 if cfg.BootArgs == "" {
-cfg.BootArgs = "console=ttyS0 reboot=k panic=1 pci=off init=/sbin/openmachine-agent"
+cfg.BootArgs = "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/sbin/openmachine-agent"
 }
 
 transport := &http.Transport{

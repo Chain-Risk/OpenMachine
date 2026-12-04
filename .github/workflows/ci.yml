@@ -15,6 +15,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: false
 
       - name: Set up Rust (musl)
         uses: dtolnay/rust-toolchain@stable
@@ -57,4 +58,8 @@ jobs:
           chmod +x bin/firecracker
           rm -rf "release-${FC_VER}-${ARCH}"
           curl -fL -o image/out/vmlinux.bin "https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.11/${ARCH}/vmlinux-6.1.102"
-          ./deploy/smoke-test-kvm.sh
+          if ! ./deploy/smoke-test-kvm.sh; then
+            echo "=== Firecracker Serial Console Log ==="
+            cat /tmp/openmachine-smoke/workspaces/demo/firecracker.log || true
+            exit 1
+          fi
