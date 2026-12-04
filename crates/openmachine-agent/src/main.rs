@@ -162,6 +162,12 @@ fn bootstrap_guest_os() {
         let _ = fs::set_permissions("/etc/sudoers", fs::Permissions::from_mode(0o440));
         let _ = chown("/usr/bin/sudo", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
         let _ = fs::set_permissions("/usr/bin/sudo", fs::Permissions::from_mode(0o4755));
+        for host_key in ["/etc/ssh/ssh_host_ed25519_key", "/etc/ssh/ssh_host_rsa_key"] {
+            if Path::new(host_key).exists() {
+                let _ = chown(host_key, Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
+                let _ = fs::set_permissions(host_key, fs::Permissions::from_mode(0o600));
+            }
+        }
     }
     let _ = fs::write("/proc/sys/kernel/hostname", "openmachine\n");
 
