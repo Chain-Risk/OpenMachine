@@ -155,8 +155,11 @@ fn bootstrap_guest_os() {
         let _ = chown("/var/empty", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
         let _ = fs::set_permissions("/var/empty", fs::Permissions::from_mode(0o755));
         let _ = chown("/etc/sudoers.d/dev", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
+        let _ = fs::set_permissions("/etc/sudoers.d/dev", fs::Permissions::from_mode(0o440));
         let _ = chown("/etc/sudoers.d", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
+        let _ = fs::set_permissions("/etc/sudoers.d", fs::Permissions::from_mode(0o750));
         let _ = chown("/etc/sudoers", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
+        let _ = fs::set_permissions("/etc/sudoers", fs::Permissions::from_mode(0o440));
         let _ = chown("/usr/bin/sudo", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
         let _ = fs::set_permissions("/usr/bin/sudo", fs::Permissions::from_mode(0o4755));
     }

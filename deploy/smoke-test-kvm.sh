@@ -39,18 +39,21 @@ echo "==> 1. Cold-booting workspace 'demo'..."
 ./bin/openmachine status demo
 
 echo "==> 2. Connecting via 'openmachine ssh demo' and verifying guest OS..."
-SSH_OK=0
+SSH_READY=0
 for _ in $(seq 1 20); do
-  if ./bin/openmachine ssh demo -- "uname -a && id && sudo -n true && mountpoint -q /home/dev"; then
-    SSH_OK=1
+  if ./bin/openmachine ssh demo -- "true" 2>/dev/null; then
+    SSH_READY=1
     break
   fi
   sleep 0.5
 done
-if [ "$SSH_OK" -ne 1 ]; then
-  echo "ERROR: 'openmachine ssh demo' verification failed" >&2
+if [ "$SSH_READY" -ne 1 ]; then
+  echo "ERROR: SSH handshake into guest OS timed out" >&2
+  ./bin/openmachine ssh demo -- "true" || true
   exit 1
 fi
+
+./bin/openmachine ssh demo -- "uname -a && id && sudo -n true && mountpoint -q /home/dev"
 
 echo "==> 3. Hibernating workspace 'demo' to snapshot..."
 ./bin/openmachine hibernate demo
