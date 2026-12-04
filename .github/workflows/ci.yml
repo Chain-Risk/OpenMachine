@@ -1,0 +1,60 @@
+name: CI & KVM Smoke Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Rust (musl)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Install apko & ext4 tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y e2fsprogs curl jq
+          go install chainguard.dev/apko@latest
+
+      - name: Run Rust & Go race tests
+        run: |
+          cargo test
+          go vet ./...
+          go test -race -v ./...
+
+      - name: Build binaries & Wolfi rootfs
+        run: |
+          make build
+          make image
+
+      - name: Upload Wolfi SPDX SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: wolfi-dev-spdx-sbom
+          path: image/out/dev-x86_64/sbom-index.spdx.json
+
+      - name: Run Live Firecracker KVM Smoke Test
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "Skipping live KVM test: /dev/kvm unavailable on runner"
+            exit 0
+          fi
+          sudo chmod 666 /dev/kvm
+          ARCH=$(uname -m)
+          FC_VER=$(curl -s https://api.github.com/repos/firecracker-microvm/firecracker/releases/latest | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+          curl -fL "https://github.com/firecracker-microvm/firecracker/releases/download/${FC_VER}/firecracker-${FC_VER}-${ARCH}.tgz" | tar -xz
+          mv "release-${FC_VER}-${ARCH}/firecracker-${FC_VER}-${ARCH}" bin/firecracker
+          chmod +x bin/firecracker
+          rm -rf "release-${FC_VER}-${ARCH}"
+          curl -fL -o image/out/vmlinux.bin "https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.11/${ARCH}/vmlinux-6.1.102"
+          ./deploy/smoke-test-kvm.sh
