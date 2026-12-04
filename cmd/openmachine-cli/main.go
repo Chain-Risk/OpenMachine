@@ -52,4 +52,7 @@ os.Exit(1)
 defer resp.Body.Close()
 body, _ := io.ReadAll(resp.Body)
 fmt.Println(string(body))
+	if resp.StatusCode >= 400 {
+		os.Exit(1)
+	}
 }
