@@ -1,0 +1,9 @@
+*.ext4
+*.mem
+*.snap
+.DS_Store
+/bin/
+/image/out/
+/target/
+bin/
+image/out/

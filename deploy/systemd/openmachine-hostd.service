@@ -1,0 +1,19 @@
+[Unit]
+Description=OpenMachine Firecracker MicroVM Orchestrator Daemon
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/openmachine-hostd \
+  -data-dir=/var/lib/openmachine \
+  -rootfs=/var/lib/openmachine/images/dev-x86_64/rootfs.ext4 \
+  -kernel=/var/lib/openmachine/images/vmlinux.bin \
+  -firecracker=/usr/local/bin/firecracker \
+  -admin-sock=/run/openmachine/hostd.sock
+RuntimeDirectory=openmachine
+StateDirectory=openmachine
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

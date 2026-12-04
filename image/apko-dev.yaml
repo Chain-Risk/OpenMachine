@@ -1,0 +1,62 @@
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+  packages:
+    - wolfi-baselayout
+    - glibc
+    - apk-tools
+    - busybox
+    - bash
+    - openssh-server
+    - openssh
+    - ca-certificates-bundle
+    - curl
+    - gzip
+    - git
+    - chrony
+    - libstdc++
+    - zlib
+
+accounts:
+  groups:
+    - groupname: dev
+      gid: 1000
+  users:
+    - username: dev
+      uid: 1000
+      gid: 1000
+      shell: /bin/bash
+      homedir: /home/dev
+  run-as: 0
+
+paths:
+  - path: /home/dev
+    type: directory
+    uid: 1000
+    gid: 1000
+    permissions: 0755
+  - path: /home/dev/.ssh
+    type: directory
+    uid: 1000
+    gid: 1000
+    permissions: 0700
+  - path: /run/sshd
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0755
+  - path: /etc/ssh/sshd_config.d
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0755
+
+archs:
+  - x86_64
+  - aarch64
+
+environment:
+  PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  LANG: C.UTF-8

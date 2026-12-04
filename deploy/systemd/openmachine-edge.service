@@ -1,0 +1,15 @@
+[Unit]
+Description=OpenMachine Wake-on-HTTP Edge Reverse Proxy
+After=openmachine-hostd.service
+Requires=openmachine-hostd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/openmachine-edge \
+  -listen=:8090 \
+  -admin-sock=/run/openmachine/hostd.sock
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
