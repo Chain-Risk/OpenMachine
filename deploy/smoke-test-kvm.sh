@@ -12,7 +12,17 @@ fi
   -kernel=image/out/vmlinux.bin \
   -firecracker=bin/firecracker &
 HOSTD_PID=$!
-trap 'kill $HOSTD_PID 2>/dev/null || true; rm -rf /tmp/openmachine-smoke' EXIT
+
+cleanup() {
+  local rc=$?
+  if [ "$rc" -ne 0 ] && [ -f /tmp/openmachine-smoke/workspaces/demo/firecracker.log ]; then
+    echo "=== Firecracker Serial Console Log ===" >&2
+    cat /tmp/openmachine-smoke/workspaces/demo/firecracker.log >&2 || true
+  fi
+  kill "$HOSTD_PID" 2>/dev/null || true
+  rm -rf /tmp/openmachine-smoke
+}
+trap cleanup EXIT
 
 sleep 1
 echo "==> 1. Cold-booting workspace 'demo'..."
