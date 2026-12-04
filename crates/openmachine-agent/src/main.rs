@@ -170,6 +170,12 @@ fn bootstrap_guest_os() {
         }
     }
     let _ = fs::write("/proc/sys/kernel/hostname", "openmachine\n");
+    let _ = std::process::Command::new("ip")
+        .args(["addr", "add", "127.0.0.1/8", "dev", "lo"])
+        .status();
+    let _ = std::process::Command::new("ip")
+        .args(["link", "set", "lo", "up"])
+        .status();
 
     // Mount persistent /home/dev block volume if attached (/dev/vdb)
     let dev = Path::new("/dev/vdb");
@@ -437,8 +443,13 @@ async fn bridge_vsock_to_tcp(vsock_port: u32, tcp_target: &'static str) {
 
     while let Ok((mut client, _)) = listener.accept().await {
         tokio::spawn(async move {
-            if let Ok(mut upstream) = TcpStream::connect(tcp_target).await {
-                let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+            match TcpStream::connect(tcp_target).await {
+                Ok(mut upstream) => {
+                    let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+                }
+                Err(e) => {
+                    eprintln!("[bridge] connect {tcp_target} failed: {e}");
+                }
             }
         });
     }
