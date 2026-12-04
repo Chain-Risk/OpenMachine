@@ -11,6 +11,9 @@ ssh-keygen -q -t ed25519 -N "" -f "$TMP_KEY_DIR/id_ed25519"
 export OPENMACHINE_SSH_PUBKEY
 OPENMACHINE_SSH_PUBKEY=$(cat "$TMP_KEY_DIR/id_ed25519.pub")
 
+eval "$(ssh-agent -s)" >/dev/null
+ssh-add "$TMP_KEY_DIR/id_ed25519" 2>/dev/null
+
 ./bin/openmachine-hostd \
   -data-dir=/tmp/openmachine-smoke \
   -rootfs=image/out/dev-x86_64/rootfs.ext4 \
@@ -25,6 +28,7 @@ cleanup() {
     cat /tmp/openmachine-smoke/workspaces/demo/firecracker.log >&2 || true
   fi
   kill "$HOSTD_PID" 2>/dev/null || true
+  ssh-agent -k >/dev/null 2>&1 || true
   rm -rf /tmp/openmachine-smoke "$TMP_KEY_DIR"
 }
 trap cleanup EXIT
@@ -34,22 +38,17 @@ echo "==> 1. Cold-booting workspace 'demo'..."
 ./bin/openmachine start demo
 ./bin/openmachine status demo
 
-echo "==> 2. Forwarding SSH over AF_VSOCK -> 127.0.0.1:2222 and verifying guest OS..."
-./bin/openmachine forward demo 127.0.0.1:2222
+echo "==> 2. Connecting via 'openmachine ssh demo' and verifying guest OS..."
 SSH_OK=0
 for _ in $(seq 1 20); do
-  if ssh -i "$TMP_KEY_DIR/id_ed25519" \
-    -o StrictHostKeyChecking=no \
-    -o UserKnownHostsFile=/dev/null \
-    -o ConnectTimeout=2 \
-    -p 2222 dev@127.0.0.1 "uname -a && id && sudo -n true && mountpoint -q /home/dev"; then
+  if ./bin/openmachine ssh demo -- "uname -a && id && sudo -n true && mountpoint -q /home/dev"; then
     SSH_OK=1
     break
   fi
   sleep 0.5
 done
 if [ "$SSH_OK" -ne 1 ]; then
-  echo "ERROR: SSH verification into guest OS failed" >&2
+  echo "ERROR: 'openmachine ssh demo' verification failed" >&2
   exit 1
 fi
 
@@ -57,7 +56,7 @@ echo "==> 3. Hibernating workspace 'demo' to snapshot..."
 ./bin/openmachine hibernate demo
 ./bin/openmachine status demo
 
-echo "==> 4. Sub-second snapshot wake..."
-./bin/openmachine start demo
+echo "==> 4. Sub-second snapshot wake + SSH reconnect..."
+./bin/openmachine ssh demo -- "echo 'snapshot-wake-ok' && uptime"
 ./bin/openmachine status demo
 echo "==> Smoke test passed!"
