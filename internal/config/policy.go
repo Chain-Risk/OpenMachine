@@ -35,10 +35,10 @@ type WorkspaceConfig struct {
 
 // ScheduleConfig defines office-hours automatic hibernation and pre-warming windows.
 type ScheduleConfig struct {
-	SleepAt     string `yaml:"sleep_at" json:"sleep_at,omitempty"`   // "HH:MM" 24-hour clock
-	WakeAt      string `yaml:"wake_at" json:"wake_at,omitempty"`     // "HH:MM" 24-hour clock
-	Timezone    string `yaml:"timezone" json:"timezone,omitempty"`   // IANA timezone, e.g. "Asia/Kolkata"
-	WeekendsOff bool   `yaml:"weekends_off" json:"weekends_off"`     // Hibernate all day Saturday/Sunday
+	SleepAt     string `yaml:"sleep_at" json:"sleep_at,omitempty"` // "HH:MM" 24-hour clock
+	WakeAt      string `yaml:"wake_at" json:"wake_at,omitempty"`   // "HH:MM" 24-hour clock
+	Timezone    string `yaml:"timezone" json:"timezone,omitempty"` // IANA timezone, e.g. "Asia/Kolkata"
+	WeekendsOff bool   `yaml:"weekends_off" json:"weekends_off"`   // Hibernate all day Saturday/Sunday
 }
 
 type IdlePolicy struct {

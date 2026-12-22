@@ -49,11 +49,18 @@ func (e *edgeConfig) authorized(r *http.Request) bool {
 	}
 	auth := r.Header.Get("Authorization")
 	const prefix = "Bearer "
-	if !strings.HasPrefix(auth, prefix) {
-		return false
+	if strings.HasPrefix(auth, prefix) {
+		provided := strings.TrimSpace(strings.TrimPrefix(auth, prefix))
+		if subtle.ConstantTimeCompare([]byte(provided), []byte(e.AuthToken)) == 1 {
+			return true
+		}
 	}
-	provided := strings.TrimSpace(strings.TrimPrefix(auth, prefix))
-	return subtle.ConstantTimeCompare([]byte(provided), []byte(e.AuthToken)) == 1
+	if ck, err := r.Cookie("om_session"); err == nil && ck.Value != "" {
+		if subtle.ConstantTimeCompare([]byte(ck.Value), []byte(e.AuthToken)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // extractWorkspaceAndPort resolves workspace ID (and optional preview port from <port>-<id>.<domain>).
@@ -193,6 +200,30 @@ func newEdgeHandler(cfg *edgeConfig) http.Handler {
 	mux.Handle("/ui/", http.StripPrefix("/ui/", uiHandler))
 	mux.HandleFunc("/ui", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/ui/", http.StatusTemporaryRedirect)
+	})
+
+	// Exchange a valid bearer token for an HttpOnly session cookie (used by browser WebSocket desktop streams).
+	mux.HandleFunc("POST /api/auth", func(w http.ResponseWriter, r *http.Request) {
+		if cfg.AuthToken != "" {
+			var req struct {
+				Token string `json:"token"`
+			}
+			_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req)
+			if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(req.Token)), []byte(cfg.AuthToken)) != 1 {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{
+				Name:     "om_session",
+				Value:    cfg.AuthToken,
+				Path:     "/",
+				HttpOnly: true,
+				SameSite: http.SameSiteLaxMode,
+				Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+			})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 
 	// Authenticated API proxy from Web UI to hostd /v1/* endpoints.

@@ -82,6 +82,22 @@ func TestHostdWorkspaceConfigListKeepAliveAndDeleteAPI(t *testing.T) {
 		t.Fatalf("expected 409 for keep-alive on stopped workspace, got %d", rec.Code)
 	}
 
+	// POST /packages persists package list even when workspace is stopped.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/v1/workspaces/demo/packages", bytes.NewBufferString(`{"action":"install","packages":["ripgrep"]}`))
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST packages status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// GET /files on non-running workspace returns 409 Conflict.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/v1/workspaces/demo/files", nil)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for files on stopped workspace, got %d", rec.Code)
+	}
+
 	// DELETE removes workspace; second DELETE returns 404.
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodDelete, "/v1/workspaces/demo", nil)

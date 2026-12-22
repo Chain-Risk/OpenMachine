@@ -355,6 +355,97 @@ func newHandler(ctx context.Context, mgr *lifecycle.Manager, watchdogInterval ti
 		writeJSON(w, http.StatusOK, map[string]any{"id": id, "saved": saved, "bytes": len(raw)})
 	})
 
+	mux.HandleFunc("GET /v1/workspaces/{id}/files", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if err := storage.ValidateWorkspaceID(id); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		path := r.URL.Query().Get("path")
+		entries, err := mgr.ListFiles(id, path)
+		if err != nil {
+			switch {
+			case errors.Is(err, lifecycle.ErrWorkspaceNotFound):
+				http.Error(w, err.Error(), http.StatusNotFound)
+			case errors.Is(err, lifecycle.ErrWorkspaceNotRunning):
+				http.Error(w, err.Error(), http.StatusConflict)
+			default:
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "path": path, "files": entries})
+	})
+
+	mux.HandleFunc("GET /v1/workspaces/{id}/files/download", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if err := storage.ValidateWorkspaceID(id); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		name, data, err := mgr.DownloadFile(id, r.URL.Query().Get("path"))
+		if err != nil {
+			switch {
+			case errors.Is(err, lifecycle.ErrWorkspaceNotFound):
+				http.Error(w, err.Error(), http.StatusNotFound)
+			case errors.Is(err, lifecycle.ErrWorkspaceNotRunning):
+				http.Error(w, err.Error(), http.StatusConflict)
+			default:
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(name)))
+		_, _ = w.Write(data)
+	})
+
+	mux.HandleFunc("DELETE /v1/workspaces/{id}/files", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if err := storage.ValidateWorkspaceID(id); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := mgr.DeleteFile(id, r.URL.Query().Get("path")); err != nil {
+			switch {
+			case errors.Is(err, lifecycle.ErrWorkspaceNotFound):
+				http.Error(w, err.Error(), http.StatusNotFound)
+			case errors.Is(err, lifecycle.ErrWorkspaceNotRunning):
+				http.Error(w, err.Error(), http.StatusConflict)
+			default:
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "deleted": true})
+	})
+
+	mux.HandleFunc("POST /v1/workspaces/{id}/packages", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if err := storage.ValidateWorkspaceID(id); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		var req struct {
+			Action   string   `json:"action"` // "install" or "remove"
+			Packages []string `json:"packages"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, maxConfigBodyBytes)).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		res, err := mgr.ManagePackages(id, req.Action, req.Packages)
+		if err != nil {
+			if errors.Is(err, lifecycle.ErrWorkspaceNotFound) {
+				http.Error(w, err.Error(), http.StatusNotFound)
+				return
+			}
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+
 	mux.HandleFunc("POST /v1/workspaces/{id}/archive", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		loc, err := mgr.Archive(id)

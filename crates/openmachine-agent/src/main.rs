@@ -67,6 +67,55 @@ fn decode_base64_str(input: &str) -> Option<String> {
     String::from_utf8(decode_base64_bytes(input)?).ok()
 }
 
+fn encode_base64_bytes(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct FileEntry {
+    name: String,
+    path: String,
+    is_dir: bool,
+    size: u64,
+}
+
+fn resolve_safe_rel_path(base: &Path, rel: &str) -> Option<std::path::PathBuf> {
+    use std::path::Component;
+    let trimmed = rel.trim().trim_start_matches('/');
+    let mut out = base.to_path_buf();
+    if trimmed.is_empty() {
+        return Some(out);
+    }
+    for comp in Path::new(trimmed).components() {
+        match comp {
+            Component::Normal(seg) => out.push(seg),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
 fn is_valid_env_key(key: &str) -> bool {
     let mut chars = key.chars();
     let Some(first) = chars.next() else {
@@ -776,6 +825,187 @@ where
                     payload: Some(payload),
                 }
             }
+            "list_files" => {
+                let mut payload = HashMap::new();
+                let rel = msg
+                    .payload
+                    .as_ref()
+                    .and_then(|p| p.get("path"))
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let home = Path::new("/home/dev");
+                match resolve_safe_rel_path(home, rel) {
+                    Some(dir) => match fs::read_dir(&dir) {
+                        Ok(entries) => {
+                            let mut list: Vec<FileEntry> = entries
+                                .flatten()
+                                .filter_map(|e| {
+                                    let meta = e.metadata().ok()?;
+                                    let name = e.file_name().to_string_lossy().into_owned();
+                                    let full = e.path();
+                                    let rel_out = full
+                                        .strip_prefix(home)
+                                        .ok()?
+                                        .to_string_lossy()
+                                        .into_owned();
+                                    Some(FileEntry {
+                                        name,
+                                        path: rel_out,
+                                        is_dir: meta.is_dir(),
+                                        size: meta.len(),
+                                    })
+                                })
+                                .collect();
+                            list.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.cmp(&b.name)));
+                            payload.insert(
+                                "files_json".into(),
+                                serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()),
+                            );
+                            payload.insert("path".into(), rel.trim().trim_start_matches('/').into());
+                        }
+                        Err(e) => {
+                            payload.insert("error".into(), format!("read dir failed: {e}"));
+                        }
+                    },
+                    None => {
+                        payload.insert("error".into(), "invalid path".into());
+                    }
+                }
+                ControlMessage {
+                    msg_type: "list_files".into(),
+                    timestamp: Utc::now(),
+                    telemetry: None,
+                    payload: Some(payload),
+                }
+            }
+            "download_file" => {
+                const MAX_DOWNLOAD_BYTES: u64 = 4 * 1024 * 1024;
+                let mut payload = HashMap::new();
+                let rel = msg
+                    .payload
+                    .as_ref()
+                    .and_then(|p| p.get("path"))
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let home = Path::new("/home/dev");
+                match resolve_safe_rel_path(home, rel) {
+                    Some(target) if target != home => match fs::metadata(&target) {
+                        Ok(meta) if meta.is_file() && meta.len() <= MAX_DOWNLOAD_BYTES => {
+                            match fs::read(&target) {
+                                Ok(bytes) => {
+                                    let name = target
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("download")
+                                        .to_string();
+                                    payload.insert("filename".into(), name);
+                                    payload.insert("content_b64".into(), encode_base64_bytes(&bytes));
+                                    payload.insert("bytes".into(), bytes.len().to_string());
+                                }
+                                Err(e) => {
+                                    payload.insert("error".into(), format!("read failed: {e}"));
+                                }
+                            }
+                        }
+                        Ok(meta) if meta.len() > MAX_DOWNLOAD_BYTES => {
+                            payload.insert("error".into(), "file exceeds 4 MiB download limit".into());
+                        }
+                        _ => {
+                            payload.insert("error".into(), "file not found".into());
+                        }
+                    },
+                    _ => {
+                        payload.insert("error".into(), "invalid path".into());
+                    }
+                }
+                ControlMessage {
+                    msg_type: "download_file".into(),
+                    timestamp: Utc::now(),
+                    telemetry: None,
+                    payload: Some(payload),
+                }
+            }
+            "delete_file" => {
+                let mut payload = HashMap::new();
+                let rel = msg
+                    .payload
+                    .as_ref()
+                    .and_then(|p| p.get("path"))
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let home = Path::new("/home/dev");
+                match resolve_safe_rel_path(home, rel) {
+                    Some(target) if target != home => match fs::remove_file(&target) {
+                        Ok(()) => {
+                            payload.insert("deleted".into(), "true".into());
+                            payload.insert("path".into(), rel.trim().trim_start_matches('/').into());
+                        }
+                        Err(e) => {
+                            payload.insert("error".into(), format!("delete failed: {e}"));
+                        }
+                    },
+                    _ => {
+                        payload.insert("error".into(), "invalid path".into());
+                    }
+                }
+                ControlMessage {
+                    msg_type: "delete_file".into(),
+                    timestamp: Utc::now(),
+                    telemetry: None,
+                    payload: Some(payload),
+                }
+            }
+            op @ ("install_packages" | "remove_packages") => {
+                let mut payload = HashMap::new();
+                let raw_pkgs = msg
+                    .payload
+                    .as_ref()
+                    .and_then(|p| p.get("packages"))
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let pkgs: Vec<&str> = raw_pkgs
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|p| is_valid_pkg_name(p))
+                    .collect();
+                if pkgs.is_empty() {
+                    payload.insert("error".into(), "no valid packages specified".into());
+                } else if !Path::new("/sbin/apk").exists() && !Path::new("/usr/bin/apk").exists() {
+                    payload.insert("error".into(), "apk is not available in this guest".into());
+                } else {
+                    let mut cmd = Command::new("apk");
+                    if op == "install_packages" {
+                        cmd.args(["add", "--no-cache"]);
+                    } else {
+                        cmd.arg("del");
+                    }
+                    cmd.args(&pkgs);
+                    match cmd.output().await {
+                        Ok(out) => {
+                            let ok = out.status.success();
+                            payload.insert("ok".into(), ok.to_string());
+                            payload.insert("packages".into(), pkgs.join(","));
+                            let stderr = String::from_utf8_lossy(&out.stderr);
+                            let stdout = String::from_utf8_lossy(&out.stdout);
+                            let detail = if ok { stdout.trim() } else { stderr.trim() };
+                            let tail: String = detail.chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect();
+                            payload.insert("output".into(), tail);
+                            if !ok {
+                                payload.insert("error".into(), format!("apk exited with {}", out.status));
+                            }
+                        }
+                        Err(e) => {
+                            payload.insert("error".into(), format!("apk failed: {e}"));
+                        }
+                    }
+                }
+                ControlMessage {
+                    msg_type: op.into(),
+                    timestamp: Utc::now(),
+                    telemetry: None,
+                    payload: Some(payload),
+                }
+            }
             _ => continue,
         };
 
@@ -1025,5 +1255,21 @@ mod tests {
         drop(lines);
         drop(cw);
         handle.await.unwrap();
+    }
+
+    #[test]
+    fn test_encode_base64_and_safe_rel_path() {
+        let sample = b"hello openmachine files!";
+        let enc = encode_base64_bytes(sample);
+        assert_eq!(decode_base64_bytes(&enc).unwrap(), sample);
+
+        let base = Path::new("/home/dev");
+        assert_eq!(
+            resolve_safe_rel_path(base, "Downloads/note.txt"),
+            Some(base.join("Downloads/note.txt"))
+        );
+        assert_eq!(resolve_safe_rel_path(base, ""), Some(base.to_path_buf()));
+        assert_eq!(resolve_safe_rel_path(base, "../etc/passwd"), None);
+        assert_eq!(resolve_safe_rel_path(base, "a/../../secret"), None);
     }
 }

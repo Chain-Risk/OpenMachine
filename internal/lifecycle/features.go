@@ -3,11 +3,13 @@ package lifecycle
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -161,6 +163,185 @@ func (m *Manager) UploadFile(workspaceID, filename string, data []byte) (string,
 		return resp.Payload["saved"], nil
 	}
 	return "/home/dev/Downloads/" + base, nil
+}
+
+// FileEntry describes a file or directory inside a workspace's /home/dev volume.
+type FileEntry struct {
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	IsDir bool   `json:"is_dir"`
+	Size  int64  `json:"size"`
+}
+
+// ListFiles lists entries inside /home/dev/<relPath> on a running workspace.
+func (m *Manager) ListFiles(workspaceID, relPath string) ([]FileEntry, error) {
+	m.mu.RLock()
+	rt, ok := m.vms[workspaceID]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, ErrWorkspaceNotFound
+	}
+	if rt.State != StateRunning {
+		return nil, ErrWorkspaceNotRunning
+	}
+	resp, err := m.sendControlMessage(workspaceID, vsock.ControlMessage{
+		Type:      vsock.MsgListFiles,
+		Timestamp: m.now().UTC(),
+		Payload:   map[string]string{"path": relPath},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if resp.Payload != nil && resp.Payload["error"] != "" {
+		return nil, errors.New(resp.Payload["error"])
+	}
+	var entries []FileEntry
+	raw := "[]"
+	if resp.Payload != nil && resp.Payload["files_json"] != "" {
+		raw = resp.Payload["files_json"]
+	}
+	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+// DownloadFile fetches a file from /home/dev/<relPath> on a running workspace.
+func (m *Manager) DownloadFile(workspaceID, relPath string) (string, []byte, error) {
+	m.mu.RLock()
+	rt, ok := m.vms[workspaceID]
+	m.mu.RUnlock()
+	if !ok {
+		return "", nil, ErrWorkspaceNotFound
+	}
+	if rt.State != StateRunning {
+		return "", nil, ErrWorkspaceNotRunning
+	}
+	resp, err := m.sendControlMessageTimeout(workspaceID, vsock.ControlMessage{
+		Type:      vsock.MsgDownloadFile,
+		Timestamp: m.now().UTC(),
+		Payload:   map[string]string{"path": relPath},
+	}, 15*time.Second)
+	if err != nil {
+		return "", nil, err
+	}
+	if resp.Payload != nil && resp.Payload["error"] != "" {
+		return "", nil, errors.New(resp.Payload["error"])
+	}
+	data, err := base64.StdEncoding.DecodeString(resp.Payload["content_b64"])
+	if err != nil {
+		return "", nil, err
+	}
+	return resp.Payload["filename"], data, nil
+}
+
+// DeleteFile removes a file inside /home/dev/<relPath> on a running workspace.
+func (m *Manager) DeleteFile(workspaceID, relPath string) error {
+	m.mu.RLock()
+	rt, ok := m.vms[workspaceID]
+	m.mu.RUnlock()
+	if !ok {
+		return ErrWorkspaceNotFound
+	}
+	if rt.State != StateRunning {
+		return ErrWorkspaceNotRunning
+	}
+	resp, err := m.sendControlMessage(workspaceID, vsock.ControlMessage{
+		Type:      vsock.MsgDeleteFile,
+		Timestamp: m.now().UTC(),
+		Payload:   map[string]string{"path": relPath},
+	})
+	if err != nil {
+		return err
+	}
+	if resp.Payload != nil && resp.Payload["error"] != "" {
+		return errors.New(resp.Payload["error"])
+	}
+	return nil
+}
+
+// PackageResult reports the outcome of a live App Store install/remove operation.
+type PackageResult struct {
+	Action   string   `json:"action"`
+	Packages []string `json:"packages"`
+	Applied  bool     `json:"applied"`
+	Output   string   `json:"output,omitempty"`
+}
+
+// ManagePackages updates a workspace's persisted packages list and, if running, immediately
+// invokes apk add/del inside the guest via AF_VSOCK:5000.
+func (m *Manager) ManagePackages(workspaceID, action string, pkgs []string) (*PackageResult, error) {
+	if action != "install" && action != "remove" {
+		return nil, fmt.Errorf("unsupported package action %q (expected install or remove)", action)
+	}
+	m.mu.RLock()
+	rt, ok := m.vms[workspaceID]
+	if !ok {
+		m.mu.RUnlock()
+		return nil, ErrWorkspaceNotFound
+	}
+	cfg := rt.Config
+	running := rt.State == StateRunning
+	m.mu.RUnlock()
+
+	pkgSet := make(map[string]bool, len(cfg.Packages))
+	for _, p := range cfg.Packages {
+		pkgSet[p] = true
+	}
+	clean := make([]string, 0, len(pkgs))
+	for _, p := range pkgs {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		clean = append(clean, trimmed)
+		if action == "install" {
+			pkgSet[trimmed] = true
+		} else {
+			delete(pkgSet, trimmed)
+		}
+	}
+	if len(clean) == 0 {
+		return nil, fmt.Errorf("at least one package name is required")
+	}
+
+	updatedPkgs := make([]string, 0, len(pkgSet))
+	for p := range pkgSet {
+		updatedPkgs = append(updatedPkgs, p)
+	}
+	sort.Strings(updatedPkgs)
+	cfg.Packages = updatedPkgs
+	if _, err := m.SetConfig(workspaceID, cfg); err != nil {
+		return nil, err
+	}
+
+	res := &PackageResult{Action: action, Packages: clean, Applied: false}
+	if !running {
+		res.Output = "Saved to workspace config; will install on next start."
+		return res, nil
+	}
+
+	msgType := vsock.MsgInstallPackages
+	if action == "remove" {
+		msgType = vsock.MsgRemovePackages
+	}
+	resp, err := m.sendControlMessageTimeout(workspaceID, vsock.ControlMessage{
+		Type:      msgType,
+		Timestamp: m.now().UTC(),
+		Payload:   map[string]string{"packages": strings.Join(clean, ",")},
+	}, 60*time.Second)
+	if err != nil {
+		res.Output = fmt.Sprintf("Saved to config (live apply unavailable: %v)", err)
+		return res, nil
+	}
+	if resp.Payload != nil {
+		res.Output = resp.Payload["output"]
+		if errMsg := resp.Payload["error"]; errMsg != "" {
+			return res, errors.New(errMsg)
+		}
+		res.Applied = resp.Payload["ok"] == "true"
+	}
+	return res, nil
 }
 
 // Fork creates a CoW clone of srcID into a new workspace dstID with a fresh GuestCID and preserved policy.
@@ -418,9 +599,9 @@ func shouldScheduleSleep(sched *config.ScheduleConfig, now time.Time) bool {
 func (m *Manager) EvaluateSchedules(ctx context.Context, coldAfter time.Duration) {
 	now := m.now()
 	type action struct {
-		id      string
-		kind    string // "sleep", "wake", "archive"
-		cfg     config.WorkspaceConfig
+		id   string
+		kind string // "sleep", "wake", "archive"
+		cfg  config.WorkspaceConfig
 	}
 	var actions []action
 

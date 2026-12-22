@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>OpenMachine — Personal Cloud Workstation</title>
+<title>OpenMachine — Personal Cloud Computer</title>
 <style>
   :root {
     --bg-1: #0b1020; --bg-2: #161d3a; --bg-3: #2a1844;
-    --glass: rgba(24, 29, 48, 0.58); --glass-strong: rgba(20, 24, 42, 0.82);
+    --glass: rgba(24, 29, 48, 0.58); --glass-strong: rgba(20, 24, 42, 0.86);
     --border: rgba(255, 255, 255, 0.14); --text: #f3f6fc; --muted: #9aa7c7;
     --accent: #5ea0ff; --accent-2: #8b7bff; --green: #34d399; --amber: #fbbf24; --red: #f87171;
     --shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
   }
   [data-theme="light"] {
     --bg-1: #dce8ff; --bg-2: #eef2ff; --bg-3: #f5e6ff;
-    --glass: rgba(255, 255, 255, 0.62); --glass-strong: rgba(255, 255, 255, 0.86);
+    --glass: rgba(255, 255, 255, 0.64); --glass-strong: rgba(255, 255, 255, 0.9);
     --border: rgba(15, 23, 42, 0.12); --text: #0f172a; --muted: #475569;
     --accent: #2563eb; --accent-2: #7c3aed; --green: #059669; --amber: #d97706; --red: #dc2626;
     --shadow: 0 20px 50px rgba(30, 41, 59, 0.14);
@@ -29,29 +29,28 @@
       linear-gradient(135deg, var(--bg-1), var(--bg-2) 55%, var(--bg-3));
   }
   .menubar {
-    position: fixed; top: 0; left: 0; right: 0; height: 34px; z-index: 40;
+    position: fixed; top: 0; left: 0; right: 0; height: 36px; z-index: 40;
     display: flex; align-items: center; justify-content: space-between; padding: 0 14px;
     background: var(--glass); backdrop-filter: blur(22px) saturate(160%);
     border-bottom: 1px solid var(--border); font-size: 12.5px;
   }
-  .menu-group { display: flex; align-items: center; gap: 10px; }
+  .menu-group { display: flex; align-items: center; gap: 8px; }
   .brand { font-weight: 700; letter-spacing: -0.02em; display: flex; align-items: center; gap: 7px; }
   .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 0 12px var(--accent); }
   .pill {
-    display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
     background: rgba(255,255,255,0.08); border: 1px solid var(--border); color: var(--text);
-    cursor: pointer; font-size: 11.5px; transition: background .15s;
+    cursor: pointer; font-size: 11.5px; transition: background .15s; white-space: nowrap;
   }
   .pill:hover { background: rgba(255,255,255,0.16); }
+  .pill.active { border-color: var(--accent); background: rgba(94,160,255,0.2); }
   .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
   .dot.running { background: var(--green); box-shadow: 0 0 8px var(--green); }
   .dot.hibernated { background: var(--accent); }
   .dot.stopped { background: var(--muted); }
   .dot.archived { background: var(--amber); }
 
-  .stage {
-    position: fixed; inset: 34px 0 86px 0; padding: 20px 26px; display: flex; flex-direction: column; gap: 14px;
-  }
+  .stage { position: fixed; inset: 36px 0 88px 0; padding: 18px 24px; display: flex; flex-direction: column; gap: 12px; }
   .spaces-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .space-pills { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
   .space-pill {
@@ -79,47 +78,43 @@
 
   .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
   .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
-  .card {
-    padding: 16px; border-radius: 13px; border: 1px solid var(--border);
-    background: var(--glass-strong); display: flex; flex-direction: column; gap: 10px;
-  }
+  .card { padding: 16px; border-radius: 13px; border: 1px solid var(--border); background: var(--glass-strong); display: flex; flex-direction: column; gap: 10px; }
   .card h3 { margin: 0; font-size: 13.5px; font-weight: 650; }
   .kpi { font-size: 26px; font-weight: 700; letter-spacing: -0.03em; }
   .sub { font-size: 12px; color: var(--muted); }
-
-  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   button.btn {
     border: 1px solid var(--border); background: rgba(255,255,255,0.09); color: var(--text);
     padding: 7px 13px; border-radius: 9px; font-size: 12.5px; font-weight: 500; cursor: pointer;
     transition: transform .12s, background .15s;
   }
-  button.btn:hover { background: rgba(255,255,255,0.18); transform: translateY(-1px); }
+  button.btn:hover:not(:disabled) { background: rgba(255,255,255,0.18); transform: translateY(-1px); }
+  button.btn:disabled { opacity: 0.55; cursor: wait; }
   button.btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; color: #fff; }
   button.btn.danger { background: rgba(248, 113, 113, 0.16); border-color: rgba(248,113,113,0.4); color: var(--red); }
 
   input, select {
     background: rgba(0,0,0,0.22); border: 1px solid var(--border); color: var(--text);
-    border-radius: 8px; padding: 7px 10px; font-size: 12.5px; outline: none; width: 100%;
+    border-radius: 8px; padding: 8px 10px; font-size: 13px; outline: none; width: 100%;
   }
-  [data-theme="light"] input, [data-theme="light"] select { background: rgba(255,255,255,0.75); }
-  code, pre {
-    font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
-    background: rgba(0,0,0,0.25); padding: 3px 6px; border-radius: 6px;
-  }
+  [data-theme="light"] input, [data-theme="light"] select { background: rgba(255,255,255,0.8); }
+  code { font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: rgba(0,0,0,0.25); padding: 3px 6px; border-radius: 6px; }
   .bar { height: 10px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; display: flex; }
   .bar > .seg-hib { background: linear-gradient(90deg, var(--accent), var(--green)); }
   .bar > .seg-run { background: var(--amber); }
 
-  .dropzone {
-    border: 2px dashed var(--border); border-radius: 14px; padding: 36px 20px; text-align: center;
-    transition: border-color .15s, background .15s; cursor: pointer;
-  }
+  .dropzone { border: 2px dashed var(--border); border-radius: 14px; padding: 26px 20px; text-align: center; transition: border-color .15s, background .15s; cursor: pointer; }
   .dropzone.over { border-color: var(--accent); background: rgba(94, 160, 255, 0.12); }
+  .app-card { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: rgba(255,255,255,0.04); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .crumb { cursor: pointer; color: var(--accent); }
+  .crumb:hover { text-decoration: underline; }
 
-  .app-card {
-    padding: 14px; border-radius: 12px; border: 1px solid var(--border); background: rgba(255,255,255,0.04);
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  }
+  .vnc-wrap { position: relative; background: #07090f; border-radius: 12px; border: 1px solid var(--border); overflow: hidden; min-height: 360px; display: flex; align-items: center; justify-content: center; }
+  #vnc-canvas { max-width: 100%; max-height: 62vh; display: none; outline: none; background: #000; cursor: default; }
+  .vnc-wrap.connected #vnc-canvas { display: block; }
+  .vnc-wrap.connected .vnc-placeholder { display: none; }
+  .vnc-placeholder { text-align: center; padding: 40px 20px; color: var(--muted); }
+
   .dock-wrap { position: fixed; bottom: 14px; left: 0; right: 0; display: flex; justify-content: center; z-index: 45; pointer-events: none; }
   .dock {
     pointer-events: auto; display: flex; align-items: flex-end; gap: 10px; padding: 8px 14px;
@@ -133,28 +128,30 @@
     transition: transform .16s cubic-bezier(.2,.8,.2,1);
   }
   .dock-item:hover { transform: translateY(-10px) scale(1.18); }
-  .dock-item.active::after {
-    content: ""; position: absolute; bottom: -6px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent);
-  }
+  .dock-item.active::after { content: ""; position: absolute; bottom: -6px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 
-  .palette-bg {
-    position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,0.45); backdrop-filter: blur(6px);
-    display: none; align-items: flex-start; justify-content: center; padding-top: 14vh;
+  .overlay-bg {
+    position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,0.48); backdrop-filter: blur(7px);
+    display: none; align-items: center; justify-content: center; padding: 16px;
   }
-  .palette-bg.open { display: flex; }
-  .palette {
-    width: min(560px, 92vw); border-radius: 16px; border: 1px solid var(--border);
+  .overlay-bg.open { display: flex; }
+  .palette-bg { align-items: flex-start; padding-top: 14vh; }
+  .modal, .palette {
+    width: min(460px, 94vw); border-radius: 16px; border: 1px solid var(--border);
     background: var(--glass-strong); backdrop-filter: blur(30px); box-shadow: var(--shadow); overflow: hidden;
   }
+  .palette { width: min(560px, 94vw); }
+  .modal { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+  .modal h3 { margin: 0; font-size: 15px; }
   .palette input { border: none; border-bottom: 1px solid var(--border); border-radius: 0; padding: 15px 18px; font-size: 15px; background: transparent; }
   .palette-list { max-height: 300px; overflow-y: auto; }
   .palette-item { padding: 11px 18px; display: flex; justify-content: space-between; cursor: pointer; font-size: 13px; border-bottom: 1px solid rgba(255,255,255,0.04); }
   .palette-item:hover { background: rgba(94, 160, 255, 0.2); }
 
   .toast {
-    position: fixed; top: 46px; right: 18px; z-index: 90; padding: 10px 14px; border-radius: 10px;
+    position: fixed; top: 48px; right: 18px; z-index: 95; padding: 10px 14px; border-radius: 10px;
     background: var(--glass-strong); border: 1px solid var(--border); box-shadow: var(--shadow);
-    font-size: 12.5px; display: none;
+    font-size: 12.5px; display: none; max-width: 360px;
   }
   .toast.show { display: block; }
   .ring-wrap { display: inline-flex; align-items: center; gap: 6px; }
@@ -164,8 +161,8 @@
   <header class="menubar">
     <div class="menu-group">
       <div class="brand"><span class="brand-dot"></span>OpenMachine</div>
-      <span class="pill" id="menu-ws">No workspace</span>
-      <span class="pill" id="menu-cpu">CPU —</span>
+      <span class="pill" id="menu-ws">No computer</span>
+      <span class="pill" id="menu-cpu" style="display:none">CPU —</span>
       <span class="pill ring-wrap" id="menu-countdown" style="display:none" onclick="keepAlive()">
         <svg width="14" height="14" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="2.5"/><circle id="cd-arc" cx="10" cy="10" r="8" fill="none" stroke="var(--amber)" stroke-width="2.5" stroke-dasharray="50.26" stroke-dashoffset="0" transform="rotate(-90 10 10)"/></svg>
         <span id="cd-text">Sleeping</span>
@@ -173,7 +170,8 @@
     </div>
     <div class="menu-group">
       <span class="pill" id="menu-saved" onclick="setTab('finops')">Saved $0.00</span>
-      <span class="pill" onclick="togglePalette()">⌘K Spotlight</span>
+      <span class="pill" id="menu-mode" onclick="toggleProMode()" title="Switch between Simple and Pro mode">Simple Mode</span>
+      <span class="pill" onclick="togglePalette()">⌘K</span>
       <span class="pill" onclick="toggleTheme()" title="Toggle light/dark theme">◐</span>
     </div>
   </header>
@@ -182,16 +180,16 @@
     <div class="spaces-bar">
       <div class="space-pills" id="space-pills"></div>
       <div class="btn-row">
-        <button class="btn" onclick="createWorkspacePrompt()">+ New Space</button>
-        <button class="btn" onclick="refreshAll()">↻ Refresh</button>
+        <button class="btn primary" onclick="openCreateModal()">+ New Computer</button>
+        <button class="btn" onclick="refreshAll()">↻</button>
       </div>
     </div>
 
     <section class="window">
       <div class="win-head">
         <div class="traffic"><span class="r"></span><span class="y"></span><span class="g"></span></div>
-        <div class="win-title" id="win-title">Spaces Overview</div>
-        <div class="sub" id="win-hint">Swipe or use ← / → to switch Spaces</div>
+        <div class="win-title" id="win-title">Spaces</div>
+        <div class="sub" id="win-hint">Swipe or use ← / → to switch</div>
       </div>
       <div class="win-body" id="win-body"></div>
     </section>
@@ -199,46 +197,62 @@
 
   <div class="dock-wrap">
     <nav class="dock" id="dock">
-      <div class="dock-item active" data-tab="overview" title="Spaces & Controls" onclick="setTab('overview')">🖥️</div>
-      <div class="dock-item" data-tab="desktop" title="Live Desktop (WayVNC)" onclick="setTab('desktop')">🪟</div>
-      <div class="dock-item" data-tab="files" title="Drag & Drop Files" onclick="setTab('files')">📁</div>
-      <div class="dock-item" data-tab="checkpoints" title="Time Machine Checkpoints" onclick="setTab('checkpoints')">🕰️</div>
-      <div class="dock-item" data-tab="apps" title="App Store (Packages)" onclick="setTab('apps')">🛍️</div>
-      <div class="dock-item" data-tab="finops" title="Cloud Savings & Right-Sizing" onclick="setTab('finops')">💸</div>
-      <div class="dock-item" data-tab="settings" title="Workspace Settings & Auth" onclick="setTab('settings')">⚙️</div>
+      <div class="dock-item active" data-tab="overview" title="My Computers" onclick="setTab('overview')">🖥️</div>
+      <div class="dock-item" data-tab="desktop" title="Live Screen" onclick="setTab('desktop')">🪟</div>
+      <div class="dock-item" data-tab="files" title="Files" onclick="setTab('files')">📁</div>
+      <div class="dock-item" data-tab="checkpoints" title="Backups (Time Machine)" onclick="setTab('checkpoints')">🕰️</div>
+      <div class="dock-item" data-tab="apps" title="App Store" onclick="setTab('apps')">🛍️</div>
+      <div class="dock-item" data-tab="finops" title="Savings" onclick="setTab('finops')">💸</div>
+      <div class="dock-item" data-tab="settings" title="Settings" onclick="setTab('settings')">⚙️</div>
     </nav>
   </div>
 
-  <div class="palette-bg" id="palette-bg" onclick="if(event.target===this)togglePalette()">
+  <!-- Spotlight Palette -->
+  <div class="overlay-bg palette-bg" id="palette-bg" onclick="if(event.target===this)togglePalette()">
     <div class="palette">
-      <input id="palette-input" placeholder="Search workspaces, actions, or apps… (Esc to close)" oninput="renderPalette()" />
+      <input id="palette-input" placeholder="Search computers, actions, or apps… (Esc to close)" oninput="renderPalette()" />
       <div class="palette-list" id="palette-list"></div>
     </div>
   </div>
+
+  <!-- Glassmorphic Modal -->
+  <div class="overlay-bg" id="modal-bg" onclick="if(event.target===this)closeModal()">
+    <div class="modal" id="modal-content"></div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
 <script>
 const APP_CATALOG = [
-  { id: "go", name: "Go", desc: "Go compiler & toolchain" },
-  { id: "nodejs", name: "Node.js", desc: "JavaScript runtime & npm" },
-  { id: "python-3.12", name: "Python 3.12", desc: "Python interpreter" },
-  { id: "rust", name: "Rust", desc: "Cargo & rustc toolchain" },
-  { id: "ripgrep", name: "Ripgrep", desc: "Blazing-fast code search" },
-  { id: "jq", name: "jq", desc: "JSON processor CLI" },
-  { id: "tmux", name: "tmux", desc: "Terminal multiplexer" },
-  { id: "neovim", name: "Neovim", desc: "Modern modal editor" },
-  { id: "labwc", name: "Labwc", desc: "Translucent Wayland compositor" },
-  { id: "wayvnc", name: "WayVNC", desc: "Headless VNC streaming" },
+  { id: "go", name: "Go", desc: "Build fast apps & services", icon: "🐹" },
+  { id: "nodejs", name: "Node.js", desc: "JavaScript apps & web tools", icon: "⬢" },
+  { id: "python-3.12", name: "Python", desc: "Scripts, data & automation", icon: "🐍" },
+  { id: "rust", name: "Rust", desc: "Systems programming toolchain", icon: "🦀" },
+  { id: "ripgrep", name: "Search (ripgrep)", desc: "Instant file & text search", icon: "🔎" },
+  { id: "jq", name: "JSON Tool (jq)", desc: "Inspect & format JSON data", icon: "🧾" },
+  { id: "tmux", name: "tmux", desc: "Persistent terminal windows", icon: "🗂️" },
+  { id: "neovim", name: "Neovim", desc: "Fast keyboard text editor", icon: "✏️" },
+  { id: "foot", name: "Terminal (Foot)", desc: "Lightweight Wayland terminal", icon: "⬛" },
+  { id: "labwc", name: "Desktop Shell", desc: "Translucent Wayland desktop", icon: "🪟" },
+  { id: "wayvnc", name: "Screen Sharing", desc: "Live browser display stream", icon: "📡" },
 ];
+
+const FRIENDLY_STATE = { running: "Awake", hibernated: "Sleeping", stopped: "Turned Off", archived: "Stored Away", booting: "Starting…", snapshotting: "Saving…" };
 
 let state = {
   workspaces: [],
   finops: null,
   checkpoints: [],
+  files: [],
+  filesPath: "",
+  busyPkg: null,
   selectedId: null,
   tab: "overview",
+  proMode: localStorage.getItem("om_pro") === "1",
   token: sessionStorage.getItem("om_token") || "",
   lastError: "",
+  vncStatus: "disconnected",
+  vncWS: null,
 };
 
 function authHeaders(extra = {}) {
@@ -248,10 +262,19 @@ function authHeaders(extra = {}) {
 }
 
 async function api(path, opts = {}) {
-  const res = await fetch("/api" + path, { ...opts, headers: authHeaders(opts.headers || {}) });
+  const res = await fetch("/api" + path, { credentials: "same-origin", ...opts, headers: authHeaders(opts.headers || {}) });
   const text = await res.text();
   if (!res.ok) throw new Error(`${res.status}: ${text.trim() || res.statusText}`);
   return text ? JSON.parse(text) : {};
+}
+
+async function syncAuthCookie(token) {
+  const res = await fetch("/api/auth", {
+    method: "POST", credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token }),
+  });
+  if (!res.ok) throw new Error("Invalid access token");
 }
 
 function toast(msg, isErr = false) {
@@ -260,23 +283,119 @@ function toast(msg, isErr = false) {
   el.style.borderColor = isErr ? "var(--red)" : "var(--border)";
   el.classList.add("show");
   clearTimeout(window._toastT);
-  window._toastT = setTimeout(() => el.classList.remove("show"), 3200);
+  window._toastT = setTimeout(() => el.classList.remove("show"), 3400);
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function fmtSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1048576).toFixed(1)} MB`;
 }
 
 function currentWS() {
   return state.workspaces.find(w => w.id === state.selectedId) || state.workspaces[0] || null;
 }
 
+function stateLabel(st) {
+  return state.proMode ? st : (FRIENDLY_STATE[st] || st);
+}
+
+function openModal(html) {
+  document.getElementById("modal-content").innerHTML = html;
+  document.getElementById("modal-bg").classList.add("open");
+  const firstInput = document.querySelector("#modal-content input");
+  if (firstInput) setTimeout(() => firstInput.focus(), 20);
+}
+function closeModal() { document.getElementById("modal-bg").classList.remove("open"); }
+
+function openCreateModal() {
+  openModal(`
+    <h3>Create a New Computer</h3>
+    <label class="sub">Name (letters, numbers, hyphens)<input id="m-ws-id" placeholder="my-workspace" /></label>
+    <label class="sub">Type<select id="m-ws-profile">
+      <option value="wolfi-desktop-base">Desktop (visual screen + apps)</option>
+      <option value="wolfi-dev-base">Developer (lightweight coding)</option>
+    </select></label>
+    <div class="btn-row" style="justify-content:flex-end">
+      <button class="btn" onclick="closeModal()">Cancel</button>
+      <button class="btn primary" onclick="submitCreateWS()">Create</button>
+    </div>`);
+}
+
+async function submitCreateWS() {
+  const id = document.getElementById("m-ws-id").value.trim();
+  const profile = document.getElementById("m-ws-profile").value;
+  if (!id) return toast("Please enter a name", true);
+  try {
+    await api(`/workspaces/${encodeURIComponent(id)}/config`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ version: "1", profile, vcpu_count: 2, mem_size_mib: 2048, home_size_mb: 4096 }),
+    });
+    state.selectedId = id;
+    closeModal();
+    toast(`Created "${id}"`);
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+}
+
+function openForkModal() {
+  const ws = currentWS(); if (!ws) return;
+  openModal(`
+    <h3>Duplicate "${esc(ws.id)}"</h3>
+    <div class="sub">Creates an instant independent copy of all files and settings.</div>
+    <label class="sub">New Name<input id="m-fork-id" value="${esc(ws.id)}-copy" /></label>
+    <div class="btn-row" style="justify-content:flex-end">
+      <button class="btn" onclick="closeModal()">Cancel</button>
+      <button class="btn primary" onclick="const d=document.getElementById('m-fork-id').value.trim();if(d){closeModal();wsAction('/fork',{new_id:d}).then(()=>{state.selectedId=d;refreshAll();})}">Duplicate</button>
+    </div>`);
+}
+
+function openCheckpointModal() {
+  openModal(`
+    <h3>Save a Backup Point</h3>
+    <div class="sub">Restore this exact state anytime from Time Machine.</div>
+    <label class="sub">Backup Name (optional)<input id="m-cp-name" placeholder="before-update" /></label>
+    <div class="btn-row" style="justify-content:flex-end">
+      <button class="btn" onclick="closeModal()">Cancel</button>
+      <button class="btn primary" onclick="const n=document.getElementById('m-cp-name').value.trim();closeModal();wsAction('/checkpoints',{name:n})">Save Backup</button>
+    </div>`);
+}
+
+function openDeleteModal() {
+  const ws = currentWS(); if (!ws) return;
+  openModal(`
+    <h3>Delete "${esc(ws.id)}"?</h3>
+    <div class="sub">This permanently removes the computer and all saved files inside it.</div>
+    <div class="btn-row" style="justify-content:flex-end">
+      <button class="btn" onclick="closeModal()">Cancel</button>
+      <button class="btn danger" onclick="closeModal();disconnectVNC();wsAction('',null,'DELETE')">Delete Forever</button>
+    </div>`);
+}
+
+function toggleProMode() {
+  state.proMode = !state.proMode;
+  localStorage.setItem("om_pro", state.proMode ? "1" : "0");
+  render();
+}
+
 function setTab(tab) {
   state.tab = tab;
   document.querySelectorAll(".dock-item").forEach(el => el.classList.toggle("active", el.dataset.tab === tab));
   if (tab === "checkpoints") loadCheckpoints();
+  if (tab === "files") loadFiles(state.filesPath);
   render();
 }
 
 function selectWS(id) {
+  if (id !== state.selectedId) disconnectVNC();
   state.selectedId = id;
+  state.filesPath = "";
   if (state.tab === "checkpoints") loadCheckpoints();
+  if (state.tab === "files") loadFiles("");
   render();
 }
 
@@ -297,102 +416,116 @@ async function refreshAll() {
 }
 
 async function loadCheckpoints() {
-  const ws = currentWS();
-  if (!ws) return;
+  const ws = currentWS(); if (!ws) return;
+  try { state.checkpoints = (await api(`/workspaces/${encodeURIComponent(ws.id)}/checkpoints`)).checkpoints || []; }
+  catch { state.checkpoints = []; }
+  render();
+}
+
+async function loadFiles(path = "") {
+  const ws = currentWS(); if (!ws) return;
+  state.filesPath = path;
+  if (ws.state !== "running") { state.files = []; render(); return; }
   try {
-    const res = await api(`/workspaces/${encodeURIComponent(ws.id)}/checkpoints`);
-    state.checkpoints = res.checkpoints || [];
-  } catch { state.checkpoints = []; }
+    const res = await api(`/workspaces/${encodeURIComponent(ws.id)}/files?path=${encodeURIComponent(path)}`);
+    state.files = res.files || [];
+  } catch (e) {
+    state.files = [];
+    if (state.tab === "files") toast(e.message, true);
+  }
   render();
 }
 
 async function wsAction(action, body = null, method = "POST") {
-  const ws = currentWS();
-  if (!ws) return;
+  const ws = currentWS(); if (!ws) return;
   try {
     await api(`/workspaces/${encodeURIComponent(ws.id)}${action}`, {
       method,
       headers: body ? { "Content-Type": "application/json" } : {},
       body: body ? JSON.stringify(body) : undefined,
     });
-    toast(`${ws.id}: action succeeded`);
+    toast(`Done!`);
     await refreshAll();
     if (state.tab === "checkpoints") await loadCheckpoints();
+    if (state.tab === "files") await loadFiles(state.filesPath);
   } catch (e) { toast(e.message, true); }
 }
 
 function keepAlive() { return wsAction("/keep-alive"); }
 
-async function createWorkspacePrompt() {
-  const id = prompt("New workspace name (alphanumeric, -, _):");
-  if (!id) return;
+async function manageApp(pkg, installed) {
+  const ws = currentWS(); if (!ws || state.busyPkg) return;
+  state.busyPkg = pkg;
+  render();
   try {
-    await api(`/workspaces/${encodeURIComponent(id)}/config`, {
-      method: "PUT",
+    const res = await api(`/workspaces/${encodeURIComponent(ws.id)}/packages`, {
+      method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ version: "1", profile: "wolfi-dev-base", vcpu_count: 2, mem_size_mib: 2048, home_size_mb: 4096 }),
+      body: JSON.stringify({ action: installed ? "remove" : "install", packages: [pkg] }),
     });
-    state.selectedId = id;
-    toast(`Created Space "${id}"`);
+    toast(res.applied ? `${installed ? "Removed" : "Installed"} ${pkg}` : (res.output || `Updated ${pkg}`));
     await refreshAll();
   } catch (e) { toast(e.message, true); }
-}
-
-async function forkWorkspace() {
-  const ws = currentWS();
-  if (!ws) return;
-  const dst = prompt(`Fork "${ws.id}" to new workspace ID:`, `${ws.id}-fork`);
-  if (!dst) return;
-  await wsAction("/fork", { new_id: dst });
-  state.selectedId = dst;
-}
-
-async function createCheckpoint() {
-  const name = prompt("Checkpoint name (leave blank for timestamp):", "");
-  if (name === null) return;
-  await wsAction("/checkpoints", { name });
-}
-
-async function togglePackage(pkg) {
-  const ws = currentWS();
-  if (!ws) return;
-  const pkgs = new Set(ws.config.packages || []);
-  if (pkgs.has(pkg)) pkgs.delete(pkg); else pkgs.add(pkg);
-  const next = { ...ws.config, packages: Array.from(pkgs) };
-  await wsAction("/config", next, "PUT");
+  finally { state.busyPkg = null; render(); }
 }
 
 async function applyRecommendation(rec) {
-  const ws = state.workspaces.find(w => w.id === rec.workspace_id);
-  if (!ws) return;
+  const ws = state.workspaces.find(w => w.id === rec.workspace_id); if (!ws) return;
   state.selectedId = ws.id;
   await wsAction("/config", { ...ws.config, vcpu_count: rec.recommended_vcpu, mem_size_mib: rec.recommended_mem_mib }, "PUT");
 }
 
 function handleFileUpload(file) {
-  const ws = currentWS();
-  if (!ws || !file) return;
+  const ws = currentWS(); if (!ws || !file) return;
   const reader = new FileReader();
   reader.onload = async () => {
     const b64 = String(reader.result).split(",")[1] || "";
     try {
-      const res = await api(`/workspaces/${encodeURIComponent(ws.id)}/files`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      await api(`/workspaces/${encodeURIComponent(ws.id)}/files`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ filename: file.name, content_b64: b64 }),
       });
-      toast(`Uploaded to ${res.saved}`);
+      toast(`Uploaded ${file.name} to Downloads`);
+      loadFiles("Downloads");
     } catch (e) { toast(e.message, true); }
   };
   reader.readAsDataURL(file);
 }
 
-function saveSettings() {
+async function downloadFile(path, name) {
+  const ws = currentWS(); if (!ws) return;
+  try {
+    const res = await fetch(`/api/workspaces/${encodeURIComponent(ws.id)}/files/download?path=${encodeURIComponent(path)}`, {
+      credentials: "same-origin", headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = name; a.click();
+    URL.revokeObjectURL(url);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function deleteFile(path, name) {
+  openModal(`
+    <h3>Delete "${esc(name)}"?</h3>
+    <div class="sub">This removes the file from your computer.</div>
+    <div class="btn-row" style="justify-content:flex-end">
+      <button class="btn" onclick="closeModal()">Cancel</button>
+      <button class="btn danger" onclick="closeModal();api('/workspaces/'+encodeURIComponent(currentWS().id)+'/files?path='+encodeURIComponent(${JSON.stringify(path)}),{method:'DELETE'}).then(()=>{toast('Deleted');loadFiles(state.filesPath)}).catch(e=>toast(e.message,true))">Delete</button>
+    </div>`);
+}
+
+async function saveSettings() {
   const ws = currentWS();
   const tok = document.getElementById("cfg-token")?.value.trim() || "";
+  if (tok && tok !== state.token) {
+    try { await syncAuthCookie(tok); } catch (e) { return toast(e.message, true); }
+  }
   state.token = tok;
   sessionStorage.setItem("om_token", tok);
-  if (!ws) { refreshAll(); toast("Saved token"); return; }
+  if (!ws) { refreshAll(); return toast("Connected"); }
   const cfg = {
     ...ws.config,
     profile: document.getElementById("cfg-profile").value,
@@ -414,14 +547,178 @@ function saveSettings() {
   wsAction("/config", cfg, "PUT");
 }
 
+// Lightweight zero-dependency RFB 3.8 / VNC canvas client over WebSocket.
+function disconnectVNC() {
+  if (state.vncWS) { try { state.vncWS.close(); } catch {} state.vncWS = null; }
+  state.vncStatus = "disconnected";
+  document.getElementById("vnc-wrap")?.classList.remove("connected");
+}
+
+async function connectVNC() {
+  const ws = currentWS(); if (!ws) return;
+  disconnectVNC();
+  state.vncStatus = "connecting";
+  render();
+  if (state.token) { try { await syncAuthCookie(state.token); } catch {} }
+
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const sock = new WebSocket(`${proto}//${location.host}/v1/workspaces/${encodeURIComponent(ws.id)}/ws?service=desktop`);
+  sock.binaryType = "arraybuffer";
+  state.vncWS = sock;
+
+  let buf = new Uint8Array(0);
+  let phase = "version";
+  let fbW = 0, fbH = 0, rectsLeft = 0;
+  let canvas = null, ctx = null;
+  let buttonMask = 0;
+
+  const append = (chunk) => {
+    const merged = new Uint8Array(buf.length + chunk.length);
+    merged.set(buf); merged.set(chunk, buf.length); buf = merged;
+  };
+  const take = (n) => { const s = buf.slice(0, n); buf = buf.slice(n); return s; };
+  const u16 = (b, o) => (b[o] << 8) | b[o + 1];
+  const u32 = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
+
+  const sendUpdateReq = (inc) => {
+    if (sock.readyState !== 1) return;
+    const m = new Uint8Array(10);
+    m[0] = 3; m[1] = inc ? 1 : 0;
+    m[6] = (fbW >> 8) & 0xff; m[7] = fbW & 0xff;
+    m[8] = (fbH >> 8) & 0xff; m[9] = fbH & 0xff;
+    sock.send(m);
+  };
+
+  const attachInput = () => {
+    const scalePt = (e) => {
+      const r = canvas.getBoundingClientRect();
+      return [
+        Math.max(0, Math.min(fbW - 1, Math.round(((e.clientX - r.left) / r.width) * fbW))),
+        Math.max(0, Math.min(fbH - 1, Math.round(((e.clientY - r.top) / r.height) * fbH))),
+      ];
+    };
+    const sendPtr = (x, y) => {
+      if (sock.readyState !== 1) return;
+      sock.send(new Uint8Array([5, buttonMask, (x >> 8) & 0xff, x & 0xff, (y >> 8) & 0xff, y & 0xff]));
+    };
+    const sendKey = (down, key) => {
+      if (sock.readyState !== 1) return;
+      let sym = 0;
+      if (key.length === 1) sym = key.charCodeAt(0);
+      else sym = ({ Enter: 0xff0d, Backspace: 0xff08, Tab: 0xff09, Escape: 0xff1b, ArrowLeft: 0xff51, ArrowUp: 0xff52, ArrowRight: 0xff53, ArrowDown: 0xff54, Delete: 0xffff, Shift: 0xffe1, Control: 0xffe3, Alt: 0xffe9 })[key] || 0;
+      if (!sym) return;
+      sock.send(new Uint8Array([4, down ? 1 : 0, 0, 0, (sym >> 24) & 0xff, (sym >> 16) & 0xff, (sym >> 8) & 0xff, sym & 0xff]));
+    };
+    canvas.onmousemove = e => { const [x, y] = scalePt(e); sendPtr(x, y); };
+    canvas.onmousedown = e => { canvas.focus(); buttonMask |= (1 << (e.button === 2 ? 2 : e.button === 1 ? 1 : 0)); const [x, y] = scalePt(e); sendPtr(x, y); };
+    canvas.onmouseup = e => { buttonMask &= ~(1 << (e.button === 2 ? 2 : e.button === 1 ? 1 : 0)); const [x, y] = scalePt(e); sendPtr(x, y); };
+    canvas.oncontextmenu = e => e.preventDefault();
+    canvas.onkeydown = e => { if (["Tab", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) e.preventDefault(); sendKey(true, e.key); };
+    canvas.onkeyup = e => sendKey(false, e.key);
+  };
+
+  sock.onmessage = ev => {
+    append(new Uint8Array(ev.data));
+    while (true) {
+      if (phase === "version") {
+        if (buf.length < 12) return;
+        take(12);
+        sock.send(new TextEncoder().encode("RFB 003.008\n"));
+        phase = "sec_types";
+      } else if (phase === "sec_types") {
+        if (buf.length < 1) return;
+        const n = buf[0];
+        if (n === 0) { toast("Desktop refused connection", true); disconnectVNC(); return; }
+        if (buf.length < 1 + n) return;
+        const types = take(1 + n).slice(1);
+        if (!types.includes(1)) { toast("Desktop requires unsupported VNC auth", true); disconnectVNC(); return; }
+        sock.send(new Uint8Array([1])); // None auth
+        phase = "sec_result";
+      } else if (phase === "sec_result") {
+        if (buf.length < 4) return;
+        if (u32(take(4), 0) !== 0) { toast("Desktop auth failed", true); disconnectVNC(); return; }
+        sock.send(new Uint8Array([1])); // Shared=1
+        phase = "server_init";
+      } else if (phase === "server_init") {
+        if (buf.length < 24) return;
+        const nameLen = u32(buf, 20);
+        if (buf.length < 24 + nameLen) return;
+        const init = take(24 + nameLen);
+        fbW = u16(init, 0); fbH = u16(init, 2);
+        canvas = document.getElementById("vnc-canvas");
+        if (canvas) {
+          canvas.width = fbW; canvas.height = fbH;
+          ctx = canvas.getContext("2d");
+          attachInput();
+        }
+        // SetPixelFormat: 32bpp, depth 24, little-endian, true-color RGB (shift 16/8/0)
+        sock.send(new Uint8Array([0,0,0,0, 32,24,0,1, 0,255,0,255,0,255, 16,8,0, 0,0,0]));
+        // SetEncodings: Raw (0), CopyRect (1)
+        sock.send(new Uint8Array([2,0,0,2, 0,0,0,0, 0,0,0,1]));
+        state.vncStatus = "connected";
+        document.getElementById("vnc-wrap")?.classList.add("connected");
+        const stEl = document.getElementById("vnc-status-lbl");
+        if (stEl) stEl.textContent = `Connected (${fbW}×${fbH})`;
+        sendUpdateReq(false);
+        phase = "msg";
+      } else if (phase === "msg") {
+        if (buf.length < 1) return;
+        const mt = buf[0];
+        if (mt === 0) {
+          if (buf.length < 4) return;
+          rectsLeft = u16(take(4), 2);
+          phase = rectsLeft > 0 ? "rect_hdr" : "msg";
+          if (rectsLeft === 0) sendUpdateReq(true);
+        } else if (mt === 2) { take(1); } // Bell
+        else if (mt === 3) {
+          if (buf.length < 8) return;
+          const len = u32(buf, 4);
+          if (buf.length < 8 + len) return;
+          take(8 + len);
+        } else { return; }
+      } else if (phase === "rect_hdr") {
+        if (buf.length < 12) return;
+        const hdr = take(12);
+        const rx = u16(hdr, 0), ry = u16(hdr, 2), rw = u16(hdr, 4), rh = u16(hdr, 6), enc = u32(hdr, 8);
+        window._rfbRect = { rx, ry, rw, rh, enc };
+        phase = enc === 1 ? "copyrect" : "raw";
+      } else if (phase === "copyrect") {
+        if (buf.length < 4) return;
+        const d = take(4);
+        const { rx, ry, rw, rh } = window._rfbRect;
+        if (ctx) { const img = ctx.getImageData(u16(d, 0), u16(d, 2), rw, rh); ctx.putImageData(img, rx, ry); }
+        rectsLeft--; phase = rectsLeft > 0 ? "rect_hdr" : "msg";
+        if (rectsLeft === 0) sendUpdateReq(true);
+      } else if (phase === "raw") {
+        const { rx, ry, rw, rh } = window._rfbRect;
+        const need = rw * rh * 4;
+        if (buf.length < need) return;
+        const px = take(need);
+        if (ctx && rw > 0 && rh > 0) {
+          const img = ctx.createImageData(rw, rh);
+          for (let i = 0; i < need; i += 4) {
+            img.data[i] = px[i + 2]; img.data[i + 1] = px[i + 1]; img.data[i + 2] = px[i]; img.data[i + 3] = 255;
+          }
+          ctx.putImageData(img, rx, ry);
+        }
+        rectsLeft--; phase = rectsLeft > 0 ? "rect_hdr" : "msg";
+        if (rectsLeft === 0) sendUpdateReq(true);
+      } else return;
+    }
+  };
+  sock.onerror = () => { if (state.vncStatus !== "disconnected") toast("Desktop stream unavailable — ensure this computer is awake and using Desktop mode.", true); };
+  sock.onclose = () => { if (state.vncStatus !== "disconnected") { state.vncStatus = "disconnected"; document.getElementById("vnc-wrap")?.classList.remove("connected"); const el = document.getElementById("vnc-status-lbl"); if (el) el.textContent = "Disconnected"; } };
+}
+
 function renderMenu() {
   const ws = currentWS();
-  document.getElementById("menu-ws").innerHTML = ws
-    ? `<span class="dot ${ws.state}"></span>${ws.id} · ${ws.state}`
-    : "No workspace";
-  document.getElementById("menu-cpu").textContent = ws?.telemetry
-    ? `CPU ${ws.telemetry.cpu_load_1m.toFixed(2)} · PTY ${ws.telemetry.active_pty_count} · VNC ${ws.telemetry.active_vnc_clients}`
-    : "CPU —";
+  document.getElementById("menu-ws").innerHTML = ws ? `<span class="dot ${ws.state}"></span>${esc(ws.id)} · ${stateLabel(ws.state)}` : "No computer";
+  const cpuEl = document.getElementById("menu-cpu");
+  if (state.proMode && ws?.telemetry) {
+    cpuEl.style.display = "inline-flex";
+    cpuEl.textContent = `CPU ${ws.telemetry.cpu_load_1m.toFixed(2)} · PTY ${ws.telemetry.active_pty_count} · VNC ${ws.telemetry.active_vnc_clients}`;
+  } else cpuEl.style.display = "none";
+
   const cdWrap = document.getElementById("menu-countdown");
   if (ws?.idle_countdown_seconds > 0) {
     const total = ws.config?.idle_policy?.countdown_seconds || 60;
@@ -429,126 +726,169 @@ function renderMenu() {
     document.getElementById("cd-arc").setAttribute("stroke-dashoffset", String((1 - frac) * 50.26));
     document.getElementById("cd-text").textContent = `Sleeping in ${ws.idle_countdown_seconds}s · Keep Awake`;
     cdWrap.style.display = "inline-flex";
-  } else {
-    cdWrap.style.display = "none";
-  }
-  const saved = state.finops?.total_saved_usd ?? 0;
-  document.getElementById("menu-saved").textContent = `Saved $${saved.toFixed(2)}`;
+  } else cdWrap.style.display = "none";
+
+  document.getElementById("menu-saved").textContent = `Saved $${(state.finops?.total_saved_usd ?? 0).toFixed(2)}`;
+  const modeEl = document.getElementById("menu-mode");
+  modeEl.textContent = state.proMode ? "Pro Mode" : "Simple Mode";
+  modeEl.classList.toggle("active", state.proMode);
 }
 
 function renderSpacesBar() {
-  const pills = document.getElementById("space-pills");
-  pills.innerHTML = state.workspaces.map(w => `
-    <div class="space-pill ${w.id === currentWS()?.id ? "active" : ""}" onclick="selectWS('${w.id}')">
-      <span class="dot ${w.state}"></span>${w.id}
+  document.getElementById("space-pills").innerHTML = state.workspaces.map(w => `
+    <div class="space-pill ${w.id === currentWS()?.id ? "active" : ""}" onclick="selectWS('${esc(w.id)}')">
+      <span class="dot ${w.state}"></span>${esc(w.id)}
     </div>`).join("");
 }
 
 function render() {
   renderMenu();
   renderSpacesBar();
+  if (state.tab === "desktop" && state.vncStatus === "connected") return; // preserve live canvas
+
   const body = document.getElementById("win-body");
   const title = document.getElementById("win-title");
   const ws = currentWS();
 
   if (state.lastError) {
-    body.innerHTML = `<div class="card"><h3>Connect to OpenMachine Edge</h3><div class="sub">${state.lastError}</div><div class="btn-row"><input id="inline-tok" placeholder="Bearer token (if enabled)" value="${state.token}" /><button class="btn primary" onclick="state.token=document.getElementById('inline-tok').value.trim();sessionStorage.setItem('om_token',state.token);refreshAll()">Connect</button></div></div>`;
+    body.innerHTML = `<div class="card"><h3>Sign in to OpenMachine</h3><div class="sub">${esc(state.lastError)}</div><div class="btn-row"><input id="inline-tok" type="password" placeholder="Access token" value="${esc(state.token)}" /><button class="btn primary" onclick="(async()=>{const t=document.getElementById('inline-tok').value.trim();try{await syncAuthCookie(t);state.token=t;sessionStorage.setItem('om_token',t);refreshAll()}catch(e){toast(e.message,true)}})()">Sign In</button></div></div>`;
     return;
   }
 
   if (state.tab === "finops") {
-    title.textContent = "Cloud Savings & Right-Sizing Advisor";
+    title.textContent = state.proMode ? "FinOps Savings & Right-Sizing Advisor" : "Cloud Savings";
     const f = state.finops || {};
     const pct = (f.overall_hibernated_pct || 0).toFixed(1);
     const recs = f.recommendations || [];
     body.innerHTML = `
       <div class="grid-3">
-        <div class="card"><div class="sub">Estimated Saved</div><div class="kpi" style="color:var(--green)">$${(f.total_saved_usd||0).toFixed(2)}</div><div class="sub">${(f.total_saved_hours||0).toFixed(1)} hrs hibernated/archived</div></div>
-        <div class="card"><div class="sub">Active Compute</div><div class="kpi">$${(f.total_billed_usd||0).toFixed(2)}</div><div class="sub">${(f.total_running_hours||0).toFixed(1)} hrs running</div></div>
-        <div class="card"><div class="sub">Hibernation Ratio</div><div class="kpi">${pct}%</div><div class="bar"><div class="seg-hib" style="width:${pct}%"></div><div class="seg-run" style="width:${100-pct}%"></div></div></div>
+        <div class="card"><div class="sub">Estimated Saved</div><div class="kpi" style="color:var(--green)">$${(f.total_saved_usd||0).toFixed(2)}</div><div class="sub">${(f.total_saved_hours||0).toFixed(1)} hrs asleep</div></div>
+        <div class="card"><div class="sub">Active Usage</div><div class="kpi">$${(f.total_billed_usd||0).toFixed(2)}</div><div class="sub">${(f.total_running_hours||0).toFixed(1)} hrs awake</div></div>
+        <div class="card"><div class="sub">Time Asleep</div><div class="kpi">${pct}%</div><div class="bar"><div class="seg-hib" style="width:${pct}%"></div><div class="seg-run" style="width:${100-pct}%"></div></div></div>
       </div>
-      <div class="card"><h3>Right-Sizing Recommendations</h3>
-        ${recs.length ? recs.map((r,i) => `<div class="app-card"><div><strong>${r.workspace_id}</strong><div class="sub">${r.current_vcpu} vCPU / ${r.current_mem_mib} MiB → ${r.recommended_vcpu} vCPU / ${r.recommended_mem_mib} MiB · ${r.reason}</div></div><button class="btn primary" onclick='applyRecommendation(${JSON.stringify(r)})'>Save ~$${r.monthly_savings_hint_usd}/mo</button></div>`).join("") : `<div class="sub">All workspaces look right-sized. Keep running workloads to gather telemetry samples.</div>`}
+      <div class="card"><h3>Savings Tips</h3>
+        ${recs.length ? recs.map(r => `<div class="app-card"><div><strong>${esc(r.workspace_id)}</strong><div class="sub">${r.current_mem_mib/1024} GB → ${r.recommended_mem_mib/1024} GB RAM${state.proMode?` · ${r.reason}`:""}</div></div><button class="btn primary" onclick='applyRecommendation(${JSON.stringify(r)})'>Save ~$${r.monthly_savings_hint_usd}/mo</button></div>`).join("") : `<div class="sub">Everything looks well-sized!</div>`}
       </div>
-      <div class="card"><h3>Spot / Preemptible Host Drain</h3><div class="sub">Gracefully hibernate every running microVM onto snapshots.</div><div class="btn-row"><button class="btn danger" onclick="api('/host/drain',{method:'POST'}).then(()=>{toast('All VMs drained');refreshAll()}).catch(e=>toast(e.message,true))">Drain Host Now</button></div></div>`;
+      ${state.proMode ? `<div class="card"><h3>Spot / Preemptible Host Drain</h3><div class="sub">Gracefully hibernate every running microVM onto snapshots.</div><div class="btn-row"><button class="btn danger" onclick="api('/host/drain',{method:'POST'}).then(()=>{toast('All VMs drained');refreshAll()}).catch(e=>toast(e.message,true))">Drain Host Now</button></div></div>` : ""}`;
     return;
   }
 
   if (!ws) {
     title.textContent = "Welcome to OpenMachine";
-    body.innerHTML = `<div class="card"><h3>Create your first personal Linux Space</h3><div class="sub">Zero-config Wolfi OS inside hardware-isolated Firecracker KVM microVMs.</div><div class="btn-row"><button class="btn primary" onclick="createWorkspacePrompt()">+ Create Space</button></div></div>`;
+    body.innerHTML = `<div class="card"><h3>Create your first cloud computer</h3><div class="sub">A personal Linux desktop that sleeps automatically to save money and wakes up in under a second.</div><div class="btn-row"><button class="btn primary" onclick="openCreateModal()">+ New Computer</button></div></div>`;
     return;
   }
 
   if (state.tab === "overview") {
-    title.textContent = `${ws.id} · ${ws.config.profile}`;
+    const isDesktop = ws.config.profile === "wolfi-desktop-base";
+    title.textContent = state.proMode ? `${ws.id} · ${ws.config.profile}` : ws.id;
     const ports = ws.telemetry?.listening_ports || [];
     body.innerHTML = `
       <div class="grid-3">
-        <div class="card"><div class="sub">Status</div><div class="kpi" style="font-size:20px"><span class="dot ${ws.state}"></span> ${ws.state}</div><div class="sub">CID #${ws.guest_cid} · ${ws.config.vcpu_count} vCPU · ${ws.config.mem_size_mib} MiB</div></div>
-        <div class="card"><div class="sub">Space Savings</div><div class="kpi" style="color:var(--green)">$${(ws.usage?.estimated_saved_usd||0).toFixed(2)}</div><div class="sub">${(ws.usage?.hibernated_pct||0).toFixed(0)}% asleep</div></div>
-        <div class="card"><div class="sub">Idle Policy</div><div class="kpi" style="font-size:20px">${ws.config.idle_policy.timeout_minutes}m / ${ws.config.idle_policy.countdown_seconds}s</div><div class="sub">${ws.config.schedule?.sleep_at ? `Sleeps ${ws.config.schedule.sleep_at}` : "No schedule set"}</div></div>
+        <div class="card"><div class="sub">Status</div><div class="kpi" style="font-size:20px"><span class="dot ${ws.state}"></span> ${stateLabel(ws.state)}</div><div class="sub">${state.proMode ? `CID #${ws.guest_cid} · ${ws.config.vcpu_count} vCPU · ${ws.config.mem_size_mib} MiB` : `${isDesktop ? "Visual Desktop" : "Developer Space"} · ${(ws.config.mem_size_mib/1024).toFixed(1)} GB RAM`}</div></div>
+        <div class="card"><div class="sub">Money Saved</div><div class="kpi" style="color:var(--green)">$${(ws.usage?.estimated_saved_usd||0).toFixed(2)}</div><div class="sub">${(ws.usage?.hibernated_pct||0).toFixed(0)}% asleep</div></div>
+        <div class="card"><div class="sub">Auto-Sleep</div><div class="kpi" style="font-size:20px">${ws.config.idle_policy.timeout_minutes ? `${ws.config.idle_policy.timeout_minutes} min` : "Off"}</div><div class="sub">${ws.config.schedule?.sleep_at ? `Sleeps at ${esc(ws.config.schedule.sleep_at)}` : "Always available"}</div></div>
       </div>
       <div class="card"><h3>Quick Actions</h3>
         <div class="btn-row">
-          <button class="btn primary" onclick="wsAction('/start')">▶ Wake / Start</button>
-          <button class="btn" onclick="wsAction('/hibernate')">🌙 Hibernate</button>
+          <button class="btn primary" onclick="wsAction('/start')">▶ Wake Up</button>
+          <button class="btn" onclick="setTab('desktop')">🪟 Open Screen</button>
+          <button class="btn" onclick="wsAction('/hibernate')">🌙 Put to Sleep</button>
           <button class="btn" onclick="keepAlive()">☕ Keep Awake</button>
-          <button class="btn" onclick="forkWorkspace()">⑂ Fork Space</button>
-          <button class="btn" onclick="wsAction('/upgrade')">⬆ Upgrade OS</button>
-          <button class="btn" onclick="wsAction('/archive')">❄ Archive</button>
-          <button class="btn" onclick="wsAction('/unarchive')">☀ Unarchive</button>
-          <button class="btn danger" onclick="if(confirm('Delete ${ws.id}?'))wsAction('',null,'DELETE')">Delete</button>
+          <button class="btn" onclick="openForkModal()">⑂ Duplicate</button>
+          <button class="btn" onclick="openCheckpointModal()">🕰️ Save Backup</button>
+          ${state.proMode ? `<button class="btn" onclick="wsAction('/upgrade')">⬆ Upgrade OS</button><button class="btn" onclick="wsAction('/archive')">❄ Archive</button><button class="btn" onclick="wsAction('/unarchive')">☀ Unarchive</button>` : ""}
+          <button class="btn danger" onclick="openDeleteModal()">Delete</button>
         </div>
       </div>
-      <div class="grid-2">
-        <div class="card"><h3>One-Click Access</h3>
-          <div class="sub">SSH: <code>ssh ${ws.id}.openmachine.dev</code></div>
-          <div class="sub">VS Code: <code>openmachine code ${ws.id}</code></div>
-          <div class="sub">Desktop WebSocket: <code>/v1/workspaces/${ws.id}/ws?service=desktop</code></div>
+      ${state.proMode ? `<div class="grid-2">
+        <div class="card"><h3>Developer Access</h3>
+          <div class="sub">SSH: <code>ssh ${esc(ws.id)}.openmachine.dev</code></div>
+          <div class="sub">VS Code: <code>openmachine code ${esc(ws.id)}</code></div>
+          <div class="sub">WS: <code>/v1/workspaces/${esc(ws.id)}/ws?service=desktop</code></div>
         </div>
         <div class="card"><h3>Live Preview Ports</h3>
-          ${ports.length ? `<div class="btn-row">${ports.map(p => `<a class="btn" style="text-decoration:none" href="http://${p}-${ws.id}.openmachine.dev" target="_blank">:${p} ↗</a>`).join("")}</div>` : `<div class="sub">No listening dev servers detected yet.</div>`}
+          ${ports.length ? `<div class="btn-row">${ports.map(p => `<a class="btn" style="text-decoration:none" href="http://${p}-${esc(ws.id)}.openmachine.dev" target="_blank">:${p} ↗</a>`).join("")}</div>` : `<div class="sub">No listening dev servers detected yet.</div>`}
+        </div>
+      </div>` : ""}`;
+  } else if (state.tab === "desktop") {
+    title.textContent = `${ws.id} · Live Screen`;
+    body.innerHTML = `
+      <div class="btn-row" style="justify-content:space-between">
+        <div class="btn-row">
+          <button class="btn primary" onclick="wsAction('/start').then(connectVNC)">▶ Wake & Connect</button>
+          <button class="btn" onclick="connectVNC()">Connect</button>
+          <button class="btn" onclick="disconnectVNC()">Disconnect</button>
+          <button class="btn" onclick="document.getElementById('vnc-wrap')?.requestFullscreen?.()">⛶ Fullscreen</button>
+        </div>
+        <span class="sub" id="vnc-status-lbl">${state.vncStatus}</span>
+      </div>
+      <div class="vnc-wrap ${state.vncStatus === "connected" ? "connected" : ""}" id="vnc-wrap">
+        <canvas id="vnc-canvas" tabindex="0"></canvas>
+        <div class="vnc-placeholder">
+          <h3>Your desktop screen appears here</h3>
+          <div class="sub">Click <strong>Wake & Connect</strong> to stream your live Linux desktop directly in this window.</div>
         </div>
       </div>`;
-  } else if (state.tab === "desktop") {
-    title.textContent = `${ws.id} · Wayland Desktop (labwc + wayvnc)`;
-    body.innerHTML = `<div class="card"><h3>Live Desktop Stream</h3><div class="sub">Connects over authenticated WebSocket-to-<code>AF_VSOCK:5900</code>. Ensure profile is <code>wolfi-desktop-base</code>.</div><div class="btn-row"><button class="btn primary" onclick="wsAction('/start')">Wake Desktop</button><button class="btn" onclick="navigator.clipboard?.writeText('openmachine desktop ${ws.id} 127.0.0.1:5900');toast('Copied VNC forward command')">Copy VNC Tunnel Command</button></div><div style="margin-top:8px;padding:18px;border-radius:12px;background:rgba(0,0,0,0.32);border:1px solid var(--border);font-size:12.5px">WebSocket endpoint: <code>/v1/workspaces/${ws.id}/ws?service=desktop</code> · Active VNC clients: <strong>${ws.telemetry?.active_vnc_clients ?? 0}</strong></div></div>`;
   } else if (state.tab === "files") {
-    title.textContent = `${ws.id} · Drag & Drop File Bridge`;
-    body.innerHTML = `<div class="dropzone" id="dz" onclick="document.getElementById('file-pick').click()"><h3>Drop any file here</h3><div class="sub">Streams straight into <code>/home/dev/Downloads</code> via <code>AF_VSOCK</code>.</div><input id="file-pick" type="file" hidden onchange="handleFileUpload(this.files[0])" /></div>`;
+    title.textContent = `${ws.id} · Files`;
+    const parts = state.filesPath ? state.filesPath.split("/").filter(Boolean) : [];
+    const crumbs = `<span class="crumb" onclick="loadFiles('')">Home</span>` + parts.map((p, i) => ` / <span class="crumb" onclick="loadFiles('${esc(parts.slice(0, i + 1).join("/"))}')">${esc(p)}</span>`).join("");
+    body.innerHTML = `
+      <div class="dropzone" id="dz" onclick="document.getElementById('file-pick').click()">
+        <h3>Drop a file here to upload</h3>
+        <div class="sub">Saved straight into your <strong>Downloads</strong> folder.</div>
+        <input id="file-pick" type="file" hidden onchange="handleFileUpload(this.files[0])" />
+      </div>
+      <div class="card">
+        <div class="btn-row" style="justify-content:space-between"><div>${crumbs}</div><button class="btn" onclick="loadFiles(state.filesPath)">↻ Refresh</button></div>
+        ${ws.state !== "running" ? `<div class="sub">Wake this computer to browse and download files.</div>` :
+          (state.files.length ? state.files.map(f => `
+            <div class="app-card">
+              <div style="cursor:${f.is_dir?"pointer":"default"}" onclick="${f.is_dir ? `loadFiles(${JSON.stringify(f.path)})` : ""}">
+                <strong>${f.is_dir ? "📁" : "📄"} ${esc(f.name)}</strong>
+                <div class="sub">${f.is_dir ? "Folder" : fmtSize(f.size)}</div>
+              </div>
+              ${f.is_dir ? `<button class="btn" onclick="loadFiles(${JSON.stringify(f.path)})">Open</button>` :
+                `<div class="btn-row"><button class="btn" onclick="downloadFile(${JSON.stringify(f.path)},${JSON.stringify(f.name)})">Download</button><button class="btn danger" onclick="deleteFile(${JSON.stringify(f.path)},${JSON.stringify(f.name)})">Delete</button></div>`}
+            </div>`).join("") : `<div class="sub">This folder is empty.</div>`)}
+      </div>`;
     const dz = document.getElementById("dz");
     dz.ondragover = e => { e.preventDefault(); dz.classList.add("over"); };
     dz.ondragleave = () => dz.classList.remove("over");
     dz.ondrop = e => { e.preventDefault(); dz.classList.remove("over"); handleFileUpload(e.dataTransfer.files[0]); };
   } else if (state.tab === "checkpoints") {
-    title.textContent = `${ws.id} · Time Machine Checkpoints`;
-    body.innerHTML = `<div class="card"><div class="btn-row" style="justify-content:space-between;align-items:center"><h3>Saved Snapshots</h3><button class="btn primary" onclick="createCheckpoint()">+ Create Checkpoint</button></div>
-      ${state.checkpoints.length ? state.checkpoints.map(c => `<div class="app-card"><div><strong>${c.name}</strong><div class="sub">${new Date(c.created_at).toLocaleString()} · ${c.has_mem_state?"Disk + Memory":"Disk only"}</div></div><div class="btn-row"><button class="btn" onclick="wsAction('/checkpoints/${encodeURIComponent(c.name)}/restore')">Restore</button><button class="btn danger" onclick="wsAction('/checkpoints/${encodeURIComponent(c.name)}',null,'DELETE')">Delete</button></div></div>`).join("") : `<div class="sub">No checkpoints yet. Create one before risky upgrades.</div>`}</div>`;
+    title.textContent = `${ws.id} · Time Machine Backups`;
+    body.innerHTML = `<div class="card"><div class="btn-row" style="justify-content:space-between"><h3>Saved Backups</h3><button class="btn primary" onclick="openCheckpointModal()">+ Save Backup</button></div>
+      ${state.checkpoints.length ? state.checkpoints.map(c => `<div class="app-card"><div><strong>${esc(c.name)}</strong><div class="sub">${new Date(c.created_at).toLocaleString()} · ${c.has_mem_state?"Full snapshot":"Files & OS"}</div></div><div class="btn-row"><button class="btn" onclick="wsAction('/checkpoints/${encodeURIComponent(c.name)}/restore')">Restore</button><button class="btn danger" onclick="wsAction('/checkpoints/${encodeURIComponent(c.name)}',null,'DELETE')">Delete</button></div></div>`).join("") : `<div class="sub">No backups yet. Save one anytime before making big changes.</div>`}</div>`;
   } else if (state.tab === "apps") {
-    title.textContent = `${ws.id} · App Store (Zero-Terminal Wolfi Packages)`;
+    title.textContent = `${ws.id} · App Store`;
     const installed = new Set(ws.config.packages || []);
-    body.innerHTML = `<div class="grid-2">${APP_CATALOG.map(a => `<div class="app-card"><div><strong>${a.name}</strong><div class="sub">${a.desc}</div></div><button class="btn ${installed.has(a.id)?"danger":"primary"}" onclick="togglePackage('${a.id}')">${installed.has(a.id)?"Remove":"Install"}</button></div>`).join("")}</div>`;
+    body.innerHTML = `<div class="sub">One-click apps install live inside awake computers (or automatically on next wake).</div><div class="grid-2">${APP_CATALOG.map(a => {
+      const has = installed.has(a.id);
+      const busy = state.busyPkg === a.id;
+      return `<div class="app-card"><div><strong>${a.icon} ${esc(a.name)}</strong><div class="sub">${esc(a.desc)}</div></div><button class="btn ${has?"danger":"primary"}" ${busy?"disabled":""} onclick="manageApp('${a.id}',${has})">${busy?"Working…":(has?"Remove":"Install")}</button></div>`;
+    }).join("")}</div>`;
   } else if (state.tab === "settings") {
-    title.textContent = `${ws.id} · Policy, Schedule & Auth`;
-    body.innerHTML = `<div class="card"><h3>Compute & Lifecycle</h3>
+    title.textContent = `${ws.id} · Settings`;
+    body.innerHTML = `<div class="card"><h3>Computer Settings</h3>
       <div class="grid-2">
-        <label class="sub">Profile<select id="cfg-profile"><option value="wolfi-dev-base" ${ws.config.profile==="wolfi-dev-base"?"selected":""}>wolfi-dev-base</option><option value="wolfi-desktop-base" ${ws.config.profile==="wolfi-desktop-base"?"selected":""}>wolfi-desktop-base</option></select></label>
-        <label class="sub">vCPU Count<input id="cfg-vcpu" type="number" min="1" max="32" value="${ws.config.vcpu_count}" /></label>
-        <label class="sub">Memory (MiB)<input id="cfg-mem" type="number" min="256" max="65536" step="256" value="${ws.config.mem_size_mib}" /></label>
-        <label class="sub">Idle Timeout (min)<input id="cfg-timeout" type="number" min="0" value="${ws.config.idle_policy.timeout_minutes}" /></label>
-        <label class="sub">Countdown (sec)<input id="cfg-countdown" type="number" min="0" value="${ws.config.idle_policy.countdown_seconds}" /></label>
-        <label class="sub" style="display:flex;align-items:center;gap:8px;padding-top:18px"><input id="cfg-ephemeral" type="checkbox" style="width:auto" ${ws.config.ephemeral?"checked":""}/> Ephemeral sandbox (auto-delete on sleep)</label>
+        <label class="sub">Experience<select id="cfg-profile"><option value="wolfi-desktop-base" ${ws.config.profile==="wolfi-desktop-base"?"selected":""}>Visual Desktop</option><option value="wolfi-dev-base" ${ws.config.profile==="wolfi-dev-base"?"selected":""}>Lightweight Developer</option></select></label>
+        <label class="sub">${state.proMode?"vCPU Count":"Speed (CPU cores)"}<input id="cfg-vcpu" type="number" min="1" max="32" value="${ws.config.vcpu_count}" /></label>
+        <label class="sub">${state.proMode?"Memory (MiB)":"Memory (MB)"}<input id="cfg-mem" type="number" min="256" max="65536" step="256" value="${ws.config.mem_size_mib}" /></label>
+        <label class="sub">Sleep after idle (minutes)<input id="cfg-timeout" type="number" min="0" value="${ws.config.idle_policy.timeout_minutes}" /></label>
+        <label class="sub">Warning countdown (seconds)<input id="cfg-countdown" type="number" min="0" value="${ws.config.idle_policy.countdown_seconds}" /></label>
+        <label class="sub" style="display:flex;align-items:center;gap:8px;padding-top:18px"><input id="cfg-ephemeral" type="checkbox" style="width:auto" ${ws.config.ephemeral?"checked":""}/> Temporary computer (delete on sleep)</label>
       </div>
-      <h3>Office-Hours Schedule</h3>
+      <h3>Daily Sleep Schedule</h3>
       <div class="grid-2">
-        <label class="sub">Sleep At (HH:MM)<input id="cfg-sleep" placeholder="19:00" value="${ws.config.schedule?.sleep_at||""}" /></label>
-        <label class="sub">Wake At (HH:MM)<input id="cfg-wake" placeholder="09:00" value="${ws.config.schedule?.wake_at||""}" /></label>
-        <label class="sub">Timezone<input id="cfg-tz" placeholder="Asia/Kolkata" value="${ws.config.schedule?.timezone||"Asia/Kolkata"}" /></label>
+        <label class="sub">Sleep At (HH:MM)<input id="cfg-sleep" placeholder="19:00" value="${esc(ws.config.schedule?.sleep_at||"")}" /></label>
+        <label class="sub">Wake At (HH:MM)<input id="cfg-wake" placeholder="09:00" value="${esc(ws.config.schedule?.wake_at||"")}" /></label>
+        <label class="sub">Timezone<input id="cfg-tz" placeholder="Asia/Kolkata" value="${esc(ws.config.schedule?.timezone||"Asia/Kolkata")}" /></label>
         <label class="sub" style="display:flex;align-items:center;gap:8px;padding-top:18px"><input id="cfg-wknd" type="checkbox" style="width:auto" ${ws.config.schedule?.weekends_off?"checked":""}/> Sleep all weekend</label>
       </div>
-      <h3>Edge Auth Token</h3>
-      <input id="cfg-token" type="password" placeholder="Optional Bearer token" value="${state.token}" />
+      <h3>Access Token (optional)</h3>
+      <input id="cfg-token" type="password" placeholder="Only needed if sign-in is enabled" value="${esc(state.token)}" />
       <div class="btn-row"><button class="btn primary" onclick="saveSettings()">Save Settings</button></div>
     </div>`;
   }
@@ -573,28 +913,29 @@ function togglePalette() {
 function renderPalette() {
   const q = document.getElementById("palette-input").value.toLowerCase();
   const actions = [
-    ...state.workspaces.map(w => ({ label: `Switch to Space: ${w.id}`, hint: w.state, run: () => selectWS(w.id) })),
-    { label: "Wake / Start Active Space", hint: "Action", run: () => wsAction("/start") },
-    { label: "Hibernate Active Space", hint: "Cost Save", run: () => wsAction("/hibernate") },
-    { label: "Keep Space Awake", hint: "Cancel Countdown", run: () => keepAlive() },
-    { label: "Fork Active Space", hint: "CoW Clone", run: () => forkWorkspace() },
-    { label: "Create Time-Machine Checkpoint", hint: "Snapshot", run: () => createCheckpoint() },
-    { label: "Open Cloud Savings & Right-Sizing", hint: "FinOps", run: () => setTab("finops") },
-    { label: "Open App Store", hint: "Packages", run: () => setTab("apps") },
-    { label: "Open File Drop Bridge", hint: "Upload", run: () => setTab("files") },
+    ...state.workspaces.map(w => ({ label: `Switch to: ${w.id}`, hint: stateLabel(w.state), run: () => selectWS(w.id) })),
+    { label: "Open Live Screen", hint: "Desktop", run: () => setTab("desktop") },
+    { label: "Wake Up Active Computer", hint: "Power", run: () => wsAction("/start") },
+    { label: "Put Computer to Sleep", hint: "Save Money", run: () => wsAction("/hibernate") },
+    { label: "Keep Computer Awake", hint: "Cancel Sleep", run: () => keepAlive() },
+    { label: "Duplicate Active Computer", hint: "Fork", run: () => openForkModal() },
+    { label: "Save Backup Point", hint: "Time Machine", run: () => openCheckpointModal() },
+    { label: "Open Files", hint: "Browse / Upload", run: () => setTab("files") },
+    { label: "Open App Store", hint: "Live Install", run: () => setTab("apps") },
+    { label: "Open Cloud Savings", hint: "FinOps", run: () => setTab("finops") },
+    { label: `Switch to ${state.proMode ? "Simple" : "Pro"} Mode`, hint: "Interface", run: () => toggleProMode() },
     { label: "Toggle Dark / Light Theme", hint: "Appearance", run: () => toggleTheme() },
   ].filter(a => a.label.toLowerCase().includes(q) || a.hint.toLowerCase().includes(q));
   document.getElementById("palette-list").innerHTML = actions.map((a, i) =>
-    `<div class="palette-item" onclick="window._pal[${i}]();togglePalette()"><span>${a.label}</span><span class="sub">${a.hint}</span></div>`
+    `<div class="palette-item" onclick="window._pal[${i}]();togglePalette()"><span>${esc(a.label)}</span><span class="sub">${esc(a.hint)}</span></div>`
   ).join("");
   window._pal = actions.map(a => a.run);
 }
 
-// Keyboard shortcuts: Cmd/Ctrl+K for Spotlight, ArrowLeft/ArrowRight to swipe Spaces.
 document.addEventListener("keydown", e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); togglePalette(); }
-  if (e.key === "Escape") document.getElementById("palette-bg").classList.remove("open");
-  if (document.activeElement?.tagName === "INPUT" || !state.workspaces.length) return;
+  if (e.key === "Escape") { document.getElementById("palette-bg").classList.remove("open"); closeModal(); }
+  if (["INPUT", "SELECT", "CANVAS"].includes(document.activeElement?.tagName) || !state.workspaces.length) return;
   if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
     const idx = state.workspaces.findIndex(w => w.id === currentWS()?.id);
     const next = (idx + (e.key === "ArrowRight" ? 1 : -1) + state.workspaces.length) % state.workspaces.length;
@@ -602,7 +943,6 @@ document.addEventListener("keydown", e => {
   }
 });
 
-// Touch/trackpad swipe support for switching Spaces.
 let touchStartX = null;
 document.getElementById("swipe-stage").addEventListener("touchstart", e => { touchStartX = e.touches[0].clientX; });
 document.getElementById("swipe-stage").addEventListener("touchend", e => {
