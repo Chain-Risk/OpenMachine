@@ -86,3 +86,54 @@ func TestMetadataListAndDelete(t *testing.T) {
 		t.Fatalf("expected ErrWorkspaceNotFound on second delete, got %v", err)
 	}
 }
+
+func TestUpgradeRootFSPreservesHomeAndClearsSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	golden := filepath.Join(dir, "golden.ext4")
+	if err := os.WriteFile(golden, []byte("golden-v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := NewManager(dir, golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	disks, err := mgr.WorkspaceDisks("ws-upg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(disks.SnapshotDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(disks.RootFSPath, []byte("old-rootfs"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(disks.HomeVolPath, []byte("user-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(disks.SnapshotDir, "vmstate.bin"), []byte("s"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(disks.SnapshotDir, "mem.bin"), []byte("m"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Update golden image to v2 and run UpgradeRootFS.
+	if err := os.WriteFile(golden, []byte("golden-v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.UpgradeRootFS("ws-upg"); err != nil {
+		t.Fatalf("UpgradeRootFS failed: %v", err)
+	}
+	gotRoot, _ := os.ReadFile(disks.RootFSPath)
+	gotHome, _ := os.ReadFile(disks.HomeVolPath)
+	if string(gotRoot) != "golden-v2" {
+		t.Fatalf("rootfs = %q, want golden-v2", gotRoot)
+	}
+	if string(gotHome) != "user-data" {
+		t.Fatalf("home volume modified: %q", gotHome)
+	}
+	if mgr.HasSnapshot(disks) {
+		t.Fatal("expected old snapshot to be cleared after rootfs upgrade")
+	}
+}

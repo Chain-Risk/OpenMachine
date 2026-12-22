@@ -60,17 +60,54 @@ fn decode_base64_str(input: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+fn parse_cmdline_value(cmdline: &str, key: &str) -> Option<String> {
+    let prefix = format!("{key}=");
+    for token in cmdline.split_whitespace() {
+        if let Some(val) = token.strip_prefix(&prefix) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn is_valid_pkg_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !first.is_ascii_alphanumeric() {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+}
+
+fn parse_requested_packages(cmdline: &str) -> Vec<String> {
+    let Some(encoded) = parse_cmdline_value(cmdline, "openmachine.packages") else {
+        return vec![];
+    };
+    let Some(decoded) = decode_base64_str(&encoded) else {
+        return vec![];
+    };
+    decoded
+        .split(',')
+        .map(str::trim)
+        .filter(|p| is_valid_pkg_name(p))
+        .map(String::from)
+        .collect()
+}
+
 fn inject_ssh_authorized_keys(ssh_dir: &Path) {
     let mut keys: Vec<String> = Vec::new();
 
     if let Ok(cmdline) = fs::read_to_string("/proc/cmdline") {
-        for token in cmdline.split_whitespace() {
-            if let Some(encoded) = token.strip_prefix("openmachine.pubkey=") {
-                if let Some(decoded) = decode_base64_str(encoded) {
-                    let trimmed = decoded.trim();
-                    if !trimmed.is_empty() {
-                        keys.push(trimmed.to_string());
-                    }
+        if let Some(encoded) = parse_cmdline_value(&cmdline, "openmachine.pubkey") {
+            if let Some(decoded) = decode_base64_str(&encoded) {
+                let trimmed = decoded.trim();
+                if !trimmed.is_empty() {
+                    keys.push(trimmed.to_string());
                 }
             }
         }
@@ -115,6 +152,67 @@ fn inject_ssh_authorized_keys(ssh_dir: &Path) {
     }
 }
 
+fn configure_guest_network_from_cmdline() {
+    let Ok(cmdline) = fs::read_to_string("/proc/cmdline") else {
+        return;
+    };
+    let Some(spec) = parse_cmdline_value(&cmdline, "openmachine.net") else {
+        return;
+    };
+    if !Path::new("/sys/class/net/eth0").exists() {
+        eprintln!("[net] openmachine.net set ({spec}) but eth0 is absent; skipping");
+        return;
+    }
+    let parts: Vec<&str> = spec.split(',').collect();
+    if parts.is_empty() {
+        return;
+    }
+    let ip_cidr = parts[0].trim();
+    let gateway = parts.get(1).map(|s| s.trim()).unwrap_or("");
+    let dns = parts.get(2).map(|s| s.trim()).unwrap_or("");
+
+    if !ip_cidr.is_empty() {
+        let _ = std::process::Command::new("ip")
+            .args(["addr", "replace", ip_cidr, "dev", "eth0"])
+            .status();
+        let _ = std::process::Command::new("ip")
+            .args(["link", "set", "eth0", "up"])
+            .status();
+    }
+    if !gateway.is_empty() {
+        let _ = std::process::Command::new("ip")
+            .args(["route", "replace", "default", "via", gateway, "dev", "eth0"])
+            .status();
+    }
+    if !dns.is_empty() {
+        let _ = fs::write("/etc/resolv.conf", format!("nameserver {dns}\n"));
+    }
+    eprintln!("[net] configured eth0 ip={ip_cidr} gw={gateway} dns={dns}");
+}
+
+async fn provision_requested_packages() {
+    let Ok(cmdline) = fs::read_to_string("/proc/cmdline") else {
+        return;
+    };
+    let pkgs = parse_requested_packages(&cmdline);
+    if pkgs.is_empty() {
+        return;
+    }
+    if !Path::new("/sbin/apk").exists() && !Path::new("/usr/bin/apk").exists() {
+        eprintln!("[packages] apk not found; skipping package provisioning");
+        return;
+    }
+    eprintln!("[packages] installing requested packages: {}", pkgs.join(", "));
+    let mut cmd = Command::new("apk");
+    cmd.args(["add", "--no-cache"]);
+    cmd.args(&pkgs);
+    cmd.stdout(Stdio::inherit()).stderr(Stdio::inherit());
+    match cmd.status().await {
+        Ok(status) => eprintln!("[packages] apk add exited with {status}"),
+        Err(e) => eprintln!("[packages] apk add failed: {e}"),
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn bring_up_loopback() {
     use nix::libc;
@@ -149,10 +247,13 @@ fn bring_up_loopback() {
         );
         let rc_mask = libc::ioctl(fd, libc::SIOCSIFNETMASK as _, &ifr);
 
-        ifr.ifr_ifru.ifru_flags = (libc::IFF_UP | libc::IFF_LOOPBACK | libc::IFF_RUNNING) as libc::c_short;
+        ifr.ifr_ifru.ifru_flags =
+            (libc::IFF_UP | libc::IFF_LOOPBACK | libc::IFF_RUNNING) as libc::c_short;
         let rc_flags = libc::ioctl(fd, libc::SIOCSIFFLAGS as _, &ifr);
         libc::close(fd);
-        eprintln!("[net] configured lo 127.0.0.1/8 (addr={rc_addr}, mask={rc_mask}, flags={rc_flags})");
+        eprintln!(
+            "[net] configured lo 127.0.0.1/8 (addr={rc_addr}, mask={rc_mask}, flags={rc_flags})"
+        );
     }
 }
 
@@ -195,13 +296,25 @@ fn bootstrap_guest_os() {
         use std::os::unix::fs::PermissionsExt;
         let _ = chown("/var/empty", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
         let _ = fs::set_permissions("/var/empty", fs::Permissions::from_mode(0o755));
-        let _ = chown("/etc/sudoers.d/dev", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
+        let _ = chown(
+            "/etc/sudoers.d/dev",
+            Some(Uid::from_raw(0)),
+            Some(Gid::from_raw(0)),
+        );
         let _ = fs::set_permissions("/etc/sudoers.d/dev", fs::Permissions::from_mode(0o440));
-        let _ = chown("/etc/sudoers.d", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
+        let _ = chown(
+            "/etc/sudoers.d",
+            Some(Uid::from_raw(0)),
+            Some(Gid::from_raw(0)),
+        );
         let _ = fs::set_permissions("/etc/sudoers.d", fs::Permissions::from_mode(0o750));
         let _ = chown("/etc/sudoers", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
         let _ = fs::set_permissions("/etc/sudoers", fs::Permissions::from_mode(0o440));
-        let _ = chown("/usr/bin/sudo", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
+        let _ = chown(
+            "/usr/bin/sudo",
+            Some(Uid::from_raw(0)),
+            Some(Gid::from_raw(0)),
+        );
         let _ = fs::set_permissions("/usr/bin/sudo", fs::Permissions::from_mode(0o4755));
         for host_key in ["/etc/ssh/ssh_host_ed25519_key", "/etc/ssh/ssh_host_rsa_key"] {
             if Path::new(host_key).exists() {
@@ -212,6 +325,7 @@ fn bootstrap_guest_os() {
     }
     let _ = fs::write("/proc/sys/kernel/hostname", "openmachine\n");
     bring_up_loopback();
+    configure_guest_network_from_cmdline();
 
     // Mount persistent /home/dev block volume if attached (/dev/vdb)
     let dev = Path::new("/dev/vdb");
@@ -295,7 +409,13 @@ async fn start_desktop_session() {
     loop {
         eprintln!("[desktop] starting headless labwc + wayvnc on :5900");
         let _ = Command::new("su")
-            .args(["-s", "/bin/sh", "dev", "-c", "labwc -s 'wayvnc 127.0.0.1 5900'"])
+            .args([
+                "-s",
+                "/bin/sh",
+                "dev",
+                "-c",
+                "labwc -s 'wayvnc 127.0.0.1 5900'",
+            ])
             .env("XDG_RUNTIME_DIR", "/tmp/xdg-runtime")
             .env("WLR_BACKENDS", "headless")
             .env("WLR_LIBINPUT_NO_DEVICES", "1")
@@ -307,27 +427,44 @@ async fn start_desktop_session() {
     }
 }
 
-fn parse_proc_net_ports(path: &str, ports: &mut BTreeSet<u16>, active_established: &mut usize) {
-    let Ok(content) = fs::read_to_string(path) else {
-        return;
-    };
+fn parse_proc_net_table(
+    content: &str,
+    ports: &mut BTreeSet<u16>,
+    active_established: &mut usize,
+    active_vnc_clients: &mut usize,
+) {
     for line in content.lines().skip(1) {
         let cols: Vec<&str> = line.split_whitespace().collect();
         if cols.len() < 4 {
             continue;
         }
         let state = cols[3];
+        let local_port = cols[1]
+            .split_once(':')
+            .and_then(|(_, hex_port)| u16::from_str_radix(hex_port, 16).ok());
         if state == "0A" {
-            if let Some((_, hex_port)) = cols[1].split_once(':') {
-                if let Ok(port) = u16::from_str_radix(hex_port, 16) {
-                    if port != 22 {
-                        ports.insert(port);
-                    }
+            if let Some(port) = local_port {
+                if port != 22 {
+                    ports.insert(port);
                 }
             }
         } else if state == "01" {
             *active_established += 1;
+            if local_port == Some(DESKTOP_PORT as u16) {
+                *active_vnc_clients += 1;
+            }
         }
+    }
+}
+
+fn parse_proc_net_ports(
+    path: &str,
+    ports: &mut BTreeSet<u16>,
+    active_established: &mut usize,
+    active_vnc_clients: &mut usize,
+) {
+    if let Ok(content) = fs::read_to_string(path) {
+        parse_proc_net_table(&content, ports, active_established, active_vnc_clients);
     }
 }
 
@@ -381,13 +518,25 @@ fn collect_telemetry() -> GuestTelemetry {
 
     let mut ports = BTreeSet::new();
     let mut active_established = 0;
-    parse_proc_net_ports("/proc/net/tcp", &mut ports, &mut active_established);
-    parse_proc_net_ports("/proc/net/tcp6", &mut ports, &mut active_established);
+    let mut active_vnc_clients = 0;
+    parse_proc_net_ports(
+        "/proc/net/tcp",
+        &mut ports,
+        &mut active_established,
+        &mut active_vnc_clients,
+    );
+    parse_proc_net_ports(
+        "/proc/net/tcp6",
+        &mut ports,
+        &mut active_established,
+        &mut active_vnc_clients,
+    );
 
     let listening_ports: Vec<u16> = ports.into_iter().collect();
     let matching_processes = scan_user_processes();
 
     let is_busy = active_pty_count > 0
+        || active_vnc_clients > 0
         || active_established > 0
         || !listening_ports.is_empty()
         || cpu_load_1m > 0.20;
@@ -402,7 +551,7 @@ fn collect_telemetry() -> GuestTelemetry {
 
     GuestTelemetry {
         active_pty_count,
-        active_vnc_clients: 0,
+        active_vnc_clients,
         cpu_load_1m,
         listening_ports,
         matching_processes,
@@ -533,15 +682,25 @@ async fn bridge_vsock_to_tcp(vsock_port: u32, tcp_target: &'static str) {
     }
 }
 
+fn resolve_profile() -> String {
+    if let Ok(cmdline) = fs::read_to_string("/proc/cmdline") {
+        if let Some(p) = parse_cmdline_value(&cmdline, "openmachine.profile") {
+            return p;
+        }
+    }
+    env::var("OPENMACHINE_PROFILE").unwrap_or_else(|_| "wolfi-dev-base".into())
+}
+
 #[tokio::main]
 async fn main() {
     bootstrap_guest_os();
 
-    let profile = env::var("OPENMACHINE_PROFILE").unwrap_or_else(|_| "wolfi-dev-base".into());
+    let profile = resolve_profile();
 
     tokio::spawn(reap_zombies());
     tokio::spawn(supervise_process("chronyd", "/usr/bin/chronyd", &["-d"]));
     tokio::spawn(supervise_process("sshd", "/usr/bin/sshd", &["-D", "-e"]));
+    tokio::spawn(provision_requested_packages());
 
     if profile == "wolfi-desktop-base" {
         tokio::spawn(start_desktop_session());
@@ -589,9 +748,50 @@ mod tests {
 
     #[test]
     fn test_decode_base64_str() {
-        let encoded = "c3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUh0ZXN0IGRldkBvcGVubWFjaGluZQ==";
+        let encoded =
+            "c3NoLWVkMjU1MTkgQUFBQUMzTnphQzFsWkRJMU5URTVBQUFBSUh0ZXN0IGRldkBvcGVubWFjaGluZQ==";
         let decoded = decode_base64_str(encoded).expect("valid base64");
-        assert_eq!(decoded, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHtest dev@openmachine");
+        assert_eq!(
+            decoded,
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHtest dev@openmachine"
+        );
+    }
+
+    #[test]
+    fn test_cmdline_parsing_and_packages() {
+        let cmdline =
+            "console=ttyS0 openmachine.profile=wolfi-desktop-base openmachine.packages=Z28scmlwZ3JlcCxiYWQ7cm0=";
+        assert_eq!(
+            parse_cmdline_value(cmdline, "openmachine.profile"),
+            Some("wolfi-desktop-base".into())
+        );
+        // "go,ripgrep,bad;rm" -> invalid package token filtered out
+        assert_eq!(
+            parse_requested_packages(cmdline),
+            vec!["go".to_string(), "ripgrep".to_string()]
+        );
+        assert!(is_valid_pkg_name("python-3.12+dev_1"));
+        assert!(!is_valid_pkg_name("foo;bar"));
+        assert!(!is_valid_pkg_name("-rf"));
+    }
+
+    #[test]
+    fn test_parse_proc_net_table_counts_vnc_clients() {
+        let sample = "\
+  sl  local_address rem_address   st tx_queue rx_queue
+   0: 0100007F:0016 00000000:0000 0A 00000000:00000000
+   1: 0100007F:0BB8 00000000:0000 0A 00000000:00000000
+   2: 0100007F:170C 0100007F:9ABC 01 00000000:00000000
+   3: 0100007F:170C 0100007F:9ABD 01 00000000:00000000
+";
+        let mut ports = BTreeSet::new();
+        let mut established = 0;
+        let mut vnc = 0;
+        parse_proc_net_table(sample, &mut ports, &mut established, &mut vnc);
+        assert!(ports.contains(&3000));
+        assert!(!ports.contains(&22));
+        assert_eq!(established, 2);
+        assert_eq!(vnc, 2);
     }
 
     #[test]
@@ -609,12 +809,10 @@ mod tests {
         let (cr, mut cw) = tokio::io::split(client);
         let mut lines = BufReader::new(cr).lines();
 
-        // Consume greeting heartbeat.
         let hello = lines.next_line().await.unwrap().unwrap();
         let hello_msg: ControlMessage = serde_json::from_str(&hello).unwrap();
         assert_eq!(hello_msg.msg_type, "heartbeat");
 
-        // Send idle_countdown and verify ack + telemetry reply.
         let mut cd_payload = HashMap::new();
         cd_payload.insert("seconds_remaining".into(), "60".into());
         let cd_req = ControlMessage {
@@ -636,7 +834,6 @@ mod tests {
             Some("true")
         );
 
-        // Set LAST_ACTIVE into the past and confirm keep_alive_ack resets it.
         {
             let mut guard = LAST_ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
             *guard = Instant::now().checked_sub(Duration::from_secs(120));

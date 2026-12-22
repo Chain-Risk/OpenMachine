@@ -117,6 +117,10 @@ func TestParseYAMLErrors(t *testing.T) {
 		{"negative timeout", "idle_policy:\n  timeout_minutes: -5\n", "timeout_minutes"},
 		{"negative countdown", "idle_policy:\n  countdown_seconds: -1\n", "countdown_seconds"},
 		{"port out of range", "idle_policy:\n  keep_alive_ports: [70000]\n", "invalid port"},
+		{"invalid vcpu", "vcpu_count: 64\n", "vcpu_count"},
+		{"invalid mem", "mem_size_mib: 64\n", "mem_size_mib"},
+		{"invalid home size", "home_size_mb: 10\n", "home_size_mb"},
+		{"unsafe package name", "packages: [\"curl;rm\"]\n", "invalid package name"},
 		{"tabs disallowed", "idle_policy:\n\ttimeout_minutes: 5\n", "tabs"},
 		{"orphan list item", "- orphaned\n", "unexpected list item"},
 	}

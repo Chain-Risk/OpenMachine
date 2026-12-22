@@ -113,6 +113,24 @@ func assignField(cfg *WorkspaceConfig, fullKey, rawVal string, lineNum int) erro
 			return fmt.Errorf("line %d: %s: %w", lineNum, fullKey, err)
 		}
 		cfg.Profile = s
+	case "vcpu_count":
+		n, err := parseYAMLInt(rawVal)
+		if err != nil {
+			return fmt.Errorf("line %d: %s: %w", lineNum, fullKey, err)
+		}
+		cfg.VCPUCount = n
+	case "mem_size_mib":
+		n, err := parseYAMLInt(rawVal)
+		if err != nil {
+			return fmt.Errorf("line %d: %s: %w", lineNum, fullKey, err)
+		}
+		cfg.MemSizeMiB = n
+	case "home_size_mb":
+		n, err := parseYAMLInt(rawVal)
+		if err != nil {
+			return fmt.Errorf("line %d: %s: %w", lineNum, fullKey, err)
+		}
+		cfg.HomeSizeMB = int64(n)
 	case "packages":
 		items, err := parseYAMLFlowList(rawVal)
 		if err != nil {

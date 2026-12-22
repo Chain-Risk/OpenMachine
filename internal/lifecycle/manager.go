@@ -66,6 +66,9 @@ type Manager struct {
 	nextWatchdogGen uint64
 	nextCID         uint32
 	nowFn           func() time.Time
+	netCfg          *vmm.NetConfig
+	jailerCfg       *vmm.JailerConfig
+	shutdownMode    string // "hibernate" (default) or "stop"
 }
 
 func NewManager(firecrackerBin, kernelPath string, store *storage.Manager) *Manager {
@@ -77,6 +80,42 @@ func NewManager(firecrackerBin, kernelPath string, store *storage.Manager) *Mana
 		watchdogs:      make(map[string]watchdogEntry),
 		nextCID:        3,
 		nowFn:          time.Now,
+		shutdownMode:   "hibernate",
+	}
+}
+
+// SetNetworkConfig configures a host TAP interface and guest IP/gateway/DNS settings for new cold boots.
+func (m *Manager) SetNetworkConfig(cfg *vmm.NetConfig) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cfg == nil || cfg.HostDevName == "" {
+		m.netCfg = nil
+		return
+	}
+	cp := *cfg
+	m.netCfg = &cp
+}
+
+// SetJailerConfig enables running Firecracker microVMs inside the Jailer sandbox.
+func (m *Manager) SetJailerConfig(cfg *vmm.JailerConfig) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cfg == nil || cfg.BinaryPath == "" {
+		m.jailerCfg = nil
+		return
+	}
+	cp := *cfg
+	m.jailerCfg = &cp
+}
+
+// SetShutdownMode sets how ShutdownAll handles running VMs ("hibernate" or "stop").
+func (m *Manager) SetShutdownMode(mode string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if mode == "stop" {
+		m.shutdownMode = "stop"
+	} else {
+		m.shutdownMode = "hibernate"
 	}
 }
 
@@ -126,8 +165,9 @@ func (m *Manager) LoadPersistedState() error {
 			dirty = true
 		} else {
 			cfg = meta.Config
-			if cfg.Version == "" {
-				cfg = config.DefaultWorkspaceConfig()
+			before := cfg
+			cfg.ApplyDefaults()
+			if cfg.VCPUCount != before.VCPUCount || cfg.MemSizeMiB != before.MemSizeMiB || cfg.HomeSizeMB != before.HomeSizeMB || cfg.Version != before.Version || cfg.Profile != before.Profile {
 				dirty = true
 			}
 			cid = meta.GuestCID
@@ -214,11 +254,47 @@ func resolveHostSSHPubKeyB64() string {
 	return ""
 }
 
+func (m *Manager) buildBootArgs(cfg config.WorkspaceConfig, netCfg *vmm.NetConfig) string {
+	bootArgs := "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/sbin/openmachine-agent"
+	if cfg.Profile != "" {
+		bootArgs += " openmachine.profile=" + cfg.Profile
+	}
+	if pubB64 := resolveHostSSHPubKeyB64(); pubB64 != "" {
+		bootArgs += " openmachine.pubkey=" + pubB64
+	}
+	if len(cfg.Packages) > 0 {
+		encoded := base64.StdEncoding.EncodeToString([]byte(strings.Join(cfg.Packages, ",")))
+		bootArgs += " openmachine.packages=" + encoded
+	}
+	if netCfg != nil && netCfg.GuestIP != "" {
+		bootArgs += " openmachine.net=" + netCfg.GuestIP + "," + netCfg.GatewayIP + "," + netCfg.DNS
+	}
+	return bootArgs
+}
+
+func (m *Manager) effectiveNetConfig(cid uint32) *vmm.NetConfig {
+	m.mu.RLock()
+	base := m.netCfg
+	m.mu.RUnlock()
+	if base == nil || base.HostDevName == "" {
+		return nil
+	}
+	cp := *base
+	if cp.IfaceID == "" {
+		cp.IfaceID = "eth0"
+	}
+	if cp.GuestMAC == "" {
+		cp.GuestMAC = fmt.Sprintf("06:00:ac:10:%02x:%02x", (cid>>8)&0xff, cid&0xff)
+	}
+	return &cp
+}
+
 // StartOrWake boots a workspace from snapshot if available, otherwise performs a cold boot.
 func (m *Manager) StartOrWake(ctx context.Context, workspaceID string, cfg config.WorkspaceConfig) (*WorkspaceRuntime, error) {
 	if err := storage.ValidateWorkspaceID(workspaceID); err != nil {
 		return nil, err
 	}
+	cfg.ApplyDefaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -236,17 +312,20 @@ func (m *Manager) StartOrWake(ctx context.Context, workspaceID string, cfg confi
 		cid = m.nextCID
 		m.nextCID++
 	}
+	var jailerCfg *vmm.JailerConfig
+	if m.jailerCfg != nil {
+		cp := *m.jailerCfg
+		jailerCfg = &cp
+	}
 	m.mu.Unlock()
 
-	disks, err := m.store.Provision(workspaceID, 4096)
+	disks, err := m.store.Provision(workspaceID, cfg.HomeSizeMB)
 	if err != nil {
 		return nil, err
 	}
 
-	bootArgs := "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/sbin/openmachine-agent"
-	if pubB64 := resolveHostSSHPubKeyB64(); pubB64 != "" {
-		bootArgs += " openmachine.pubkey=" + pubB64
-	}
+	netCfg := m.effectiveNetConfig(cid)
+	bootArgs := m.buildBootArgs(cfg, netCfg)
 
 	fc := vmm.NewFirecrackerClient(vmm.VMConfig{
 		WorkspaceID: workspaceID,
@@ -257,8 +336,10 @@ func (m *Manager) StartOrWake(ctx context.Context, workspaceID string, cfg confi
 		BootArgs:    bootArgs,
 		RootFSPath:  disks.RootFSPath,
 		HomeVolPath: disks.HomeVolPath,
-		VCPUCount:   2,
-		MemSizeMiB:  2048,
+		VCPUCount:   cfg.VCPUCount,
+		MemSizeMiB:  cfg.MemSizeMiB,
+		Network:     netCfg,
+		Jailer:      jailerCfg,
 	})
 
 	now := m.now()
@@ -436,6 +517,86 @@ func (m *Manager) Delete(ctx context.Context, workspaceID string) error {
 		return nil
 	}
 	return err
+}
+
+// Upgrade swaps a workspace's OS rootfs.ext4 with the latest golden image and clears old memory snapshots
+// while keeping the persistent /home/dev volume intact. Running workspaces are stopped cleanly first.
+func (m *Manager) Upgrade(ctx context.Context, workspaceID string) (*WorkspaceRuntime, error) {
+	if err := storage.ValidateWorkspaceID(workspaceID); err != nil {
+		return nil, err
+	}
+	_ = ctx
+	m.stopWatchdog(workspaceID)
+
+	m.mu.Lock()
+	rt, exists := m.vms[workspaceID]
+	if !exists {
+		m.mu.Unlock()
+		return nil, ErrWorkspaceNotFound
+	}
+	if rt.State == StateSnapshotting {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("workspace %s is currently snapshotting", workspaceID)
+	}
+	vmmClient := rt.VMM
+	rt.VMM = nil
+	rt.IdleCountdownUntil = nil
+	m.mu.Unlock()
+
+	if vmmClient != nil {
+		vmmClient.Stop()
+	}
+
+	if err := m.store.UpgradeRootFS(workspaceID); err != nil {
+		return nil, err
+	}
+
+	m.setState(workspaceID, StateStopped)
+	out, _ := m.GetRuntime(workspaceID)
+	return out, nil
+}
+
+// ShutdownAll cancels all watchdogs and cleanly hibernates or stops every live Firecracker microVM.
+func (m *Manager) ShutdownAll(ctx context.Context) {
+	m.mu.RLock()
+	mode := m.shutdownMode
+	ids := make([]string, 0, len(m.vms))
+	for id, rt := range m.vms {
+		if rt.VMM != nil {
+			ids = append(ids, id)
+		}
+	}
+	watchdogs := make([]string, 0, len(m.watchdogs))
+	for id := range m.watchdogs {
+		watchdogs = append(watchdogs, id)
+	}
+	m.mu.RUnlock()
+
+	for _, id := range watchdogs {
+		m.stopWatchdog(id)
+	}
+	for _, id := range ids {
+		if mode == "hibernate" {
+			if err := m.Hibernate(ctx, id); err == nil {
+				continue
+			} else {
+				log.Printf("[shutdown] hibernate failed for %s (%v); stopping process", id, err)
+			}
+		}
+		m.mu.Lock()
+		rt, ok := m.vms[id]
+		var vmmClient *vmm.FirecrackerClient
+		if ok {
+			vmmClient = rt.VMM
+			rt.VMM = nil
+			rt.IdleCountdownUntil = nil
+		}
+		m.mu.Unlock()
+		if vmmClient != nil {
+			vmmClient.Stop()
+		}
+		m.setState(id, StateStopped)
+	}
 }
 
 // ListRuntimes returns sorted copies of all known workspace runtimes.

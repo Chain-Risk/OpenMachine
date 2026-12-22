@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/openmachine-dev/openmachine/internal/config"
 	"github.com/openmachine-dev/openmachine/internal/lifecycle"
 	"github.com/openmachine-dev/openmachine/internal/storage"
+	"github.com/openmachine-dev/openmachine/internal/vmm"
 	"github.com/openmachine-dev/openmachine/internal/vsock"
 )
 
@@ -80,10 +82,22 @@ func decodeConfigBody(r *http.Request, base config.WorkspaceConfig) (config.Work
 	if err := json.Unmarshal([]byte(trimmed), &cfg); err != nil {
 		return base, true, err
 	}
+	cfg.ApplyDefaults()
 	if err := cfg.Validate(); err != nil {
 		return base, true, err
 	}
 	return cfg, true, nil
+}
+
+func resolveServicePort(service string) (uint32, error) {
+	switch strings.ToLower(strings.TrimSpace(service)) {
+	case "", "ssh":
+		return vsock.SSHPort, nil
+	case "desktop", "vnc":
+		return vsock.DesktopPort, nil
+	default:
+		return 0, fmt.Errorf("unsupported service %q (supported: ssh, desktop)", service)
+	}
 }
 
 func newHandler(ctx context.Context, mgr *lifecycle.Manager, watchdogInterval time.Duration) http.Handler {
@@ -165,6 +179,24 @@ func newHandler(ctx context.Context, mgr *lifecycle.Manager, watchdogInterval ti
 			"state":          lifecycle.StateRunning,
 			"guest_notified": notified,
 		})
+	})
+
+	mux.HandleFunc("POST /v1/workspaces/{id}/upgrade", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if err := storage.ValidateWorkspaceID(id); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		rt, err := mgr.Upgrade(r.Context(), id)
+		if err != nil {
+			if errors.Is(err, lifecycle.ErrWorkspaceNotFound) {
+				http.Error(w, err.Error(), http.StatusNotFound)
+				return
+			}
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, toWorkspaceResponse(rt))
 	})
 
 	mux.HandleFunc("GET /v1/workspaces/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -256,9 +288,10 @@ func newHandler(ctx context.Context, mgr *lifecycle.Manager, watchdogInterval ti
 		if req.LocalAddr == "" {
 			req.LocalAddr = "127.0.0.1:0"
 		}
-		port := uint32(vsock.SSHPort)
-		if req.Service == "desktop" {
-			port = vsock.DesktopPort
+		port, err := resolveServicePort(req.Service)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		ln, err := mgr.ForwardTCPToVsock(ctx, id, req.LocalAddr, port)
 		if err != nil {
@@ -272,24 +305,105 @@ func newHandler(ctx context.Context, mgr *lifecycle.Manager, watchdogInterval ti
 		})
 	})
 
+	// Raw bidirectional tunnel over HTTP hijack for openmachine-edge WebSocket proxy and `openmachine proxy`.
+	mux.HandleFunc("GET /v1/workspaces/{id}/tunnel", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if err := storage.ValidateWorkspaceID(id); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		port, err := resolveServicePort(r.URL.Query().Get("service"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		vsockConn, err := mgr.DialGuestVsock(id, port)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("tunnel dial failed: %v", err), http.StatusConflict)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			_ = vsockConn.Close()
+			http.Error(w, "server does not support connection hijacking", http.StatusInternalServerError)
+			return
+		}
+		clientConn, brw, err := hj.Hijack()
+		if err != nil {
+			_ = vsockConn.Close()
+			return
+		}
+		if _, err := clientConn.Write([]byte("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")); err != nil {
+			_ = clientConn.Close()
+			_ = vsockConn.Close()
+			return
+		}
+
+		done := make(chan struct{}, 2)
+		go func() {
+			_, _ = io.Copy(vsockConn, brw.Reader)
+			done <- struct{}{}
+		}()
+		go func() {
+			_, _ = io.Copy(clientConn, vsockConn)
+			done <- struct{}{}
+		}()
+		<-done
+		_ = clientConn.Close()
+		_ = vsockConn.Close()
+	})
+
 	return mux
 }
 
 func main() {
 	var (
-		dataDir        = flag.String("data-dir", filepath.Join(os.TempDir(), "openmachine-data"), "Base directory for CoW disks and snapshots")
-		goldenRootFS   = flag.String("rootfs", "image/out/dev-x86_64/rootfs.ext4", "Path to golden Wolfi ext4 rootfs")
-		kernelPath     = flag.String("kernel", "image/out/vmlinux.bin", "Path to uncompressed Linux kernel for Firecracker")
-		firecrackerBin = flag.String("firecracker", "bin/firecracker", "Path to firecracker binary")
-		adminSock      = flag.String("admin-sock", filepath.Join(os.TempDir(), "openmachine-hostd.sock"), "Host daemon control UDS path")
+		dataDir          = flag.String("data-dir", filepath.Join(os.TempDir(), "openmachine-data"), "Base directory for CoW disks and snapshots")
+		goldenRootFS     = flag.String("rootfs", "image/out/dev-x86_64/rootfs.ext4", "Path to golden Wolfi ext4 rootfs")
+		kernelPath       = flag.String("kernel", "image/out/vmlinux.bin", "Path to uncompressed Linux kernel for Firecracker")
+		firecrackerBin   = flag.String("firecracker", "bin/firecracker", "Path to firecracker binary")
+		adminSock        = flag.String("admin-sock", filepath.Join(os.TempDir(), "openmachine-hostd.sock"), "Host daemon control UDS path")
+		adminSockMode    = flag.String("admin-sock-mode", "0600", "Octal file permissions for the admin Unix domain socket")
+		jailerBin        = flag.String("jailer", "", "Optional path to Firecracker jailer binary for chroot/seccomp sandboxing")
+		jailerUID        = flag.Int("jailer-uid", 0, "UID passed to Firecracker jailer")
+		jailerGID        = flag.Int("jailer-gid", 0, "GID passed to Firecracker jailer")
+		jailerChrootBase = flag.String("jailer-chroot-base", "/srv/jailer", "Chroot base directory for Firecracker jailer")
+		netTap           = flag.String("net-tap", "", "Optional host TAP device name to attach as eth0")
+		netGuestIP       = flag.String("net-guest-ip", "", "Optional guest IPv4 CIDR (e.g. 172.16.0.2/30)")
+		netGateway       = flag.String("net-gateway", "", "Optional guest default gateway IPv4")
+		netDNS           = flag.String("net-dns", "1.1.1.1", "Guest DNS server IP written to /etc/resolv.conf when networking is enabled")
+		shutdownMode     = flag.String("shutdown-mode", "hibernate", "Action for running VMs on SIGINT/SIGTERM: hibernate or stop")
 	)
 	flag.Parse()
+
+	sockMode, err := strconv.ParseUint(*adminSockMode, 8, 32)
+	if err != nil {
+		log.Fatalf("invalid -admin-sock-mode %q: %v", *adminSockMode, err)
+	}
 
 	store, err := storage.NewManager(*dataDir, *goldenRootFS)
 	if err != nil {
 		log.Fatalf("init storage: %v", err)
 	}
 	mgr := lifecycle.NewManager(*firecrackerBin, *kernelPath, store)
+	mgr.SetShutdownMode(*shutdownMode)
+	if *jailerBin != "" {
+		mgr.SetJailerConfig(&vmm.JailerConfig{
+			BinaryPath: *jailerBin,
+			UID:        *jailerUID,
+			GID:        *jailerGID,
+			ChrootBase: *jailerChrootBase,
+		})
+	}
+	if *netTap != "" {
+		mgr.SetNetworkConfig(&vmm.NetConfig{
+			IfaceID:     "eth0",
+			HostDevName: *netTap,
+			GuestIP:     *netGuestIP,
+			GatewayIP:   *netGateway,
+			DNS:         *netDNS,
+		})
+	}
 	if err := mgr.LoadPersistedState(); err != nil {
 		log.Fatalf("load persisted workspaces: %v", err)
 	}
@@ -302,18 +416,23 @@ func main() {
 	if err != nil {
 		log.Fatalf("listen admin sock: %v", err)
 	}
+	if err := os.Chmod(*adminSock, os.FileMode(sockMode)); err != nil {
+		log.Fatalf("chmod admin sock: %v", err)
+	}
 	defer os.Remove(*adminSock)
 
 	srv := &http.Server{Handler: newHandler(ctx, mgr, 15*time.Second), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
-		log.Printf("openmachine-hostd listening on %s", *adminSock)
+		log.Printf("openmachine-hostd listening on %s (mode=%04o, shutdown-mode=%s)", *adminSock, sockMode, *shutdownMode)
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("serve: %v", err)
 		}
 	}()
 
 	<-ctx.Done()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	log.Printf("openmachine-hostd shutting down...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+	mgr.ShutdownAll(shutdownCtx)
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -11,11 +12,20 @@ const (
 	ProfileDev     = "wolfi-dev-base"
 	ProfileDesktop = "wolfi-desktop-base"
 	DefaultVersion = "1"
+
+	DefaultVCPUCount  = 2
+	DefaultMemSizeMiB = 2048
+	DefaultHomeSizeMB = int64(4096)
 )
+
+var validPackageName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+-]*$`)
 
 type WorkspaceConfig struct {
 	Version    string     `yaml:"version" json:"version"`
 	Profile    string     `yaml:"profile" json:"profile"` // "wolfi-dev-base" or "wolfi-desktop-base"
+	VCPUCount  int        `yaml:"vcpu_count" json:"vcpu_count"`
+	MemSizeMiB int        `yaml:"mem_size_mib" json:"mem_size_mib"`
+	HomeSizeMB int64      `yaml:"home_size_mb" json:"home_size_mb"`
 	Packages   []string   `yaml:"packages" json:"packages"`
 	IdlePolicy IdlePolicy `yaml:"idle_policy" json:"idle_policy"`
 }
@@ -30,8 +40,11 @@ type IdlePolicy struct {
 
 func DefaultWorkspaceConfig() WorkspaceConfig {
 	return WorkspaceConfig{
-		Version: DefaultVersion,
-		Profile: ProfileDev,
+		Version:    DefaultVersion,
+		Profile:    ProfileDev,
+		VCPUCount:  DefaultVCPUCount,
+		MemSizeMiB: DefaultMemSizeMiB,
+		HomeSizeMB: DefaultHomeSizeMB,
 		IdlePolicy: IdlePolicy{
 			TimeoutMinutes:   15,
 			CountdownSeconds: 60,
@@ -41,7 +54,26 @@ func DefaultWorkspaceConfig() WorkspaceConfig {
 	}
 }
 
-// Validate checks that a WorkspaceConfig contains supported versions, profiles, and bounds.
+// ApplyDefaults populates zero-valued sizing/version fields left unset in older metadata files.
+func (c *WorkspaceConfig) ApplyDefaults() {
+	if c.Version == "" {
+		c.Version = DefaultVersion
+	}
+	if c.Profile == "" {
+		c.Profile = ProfileDev
+	}
+	if c.VCPUCount == 0 {
+		c.VCPUCount = DefaultVCPUCount
+	}
+	if c.MemSizeMiB == 0 {
+		c.MemSizeMiB = DefaultMemSizeMiB
+	}
+	if c.HomeSizeMB == 0 {
+		c.HomeSizeMB = DefaultHomeSizeMB
+	}
+}
+
+// Validate checks that a WorkspaceConfig contains supported versions, profiles, sizing, and package names.
 func (c WorkspaceConfig) Validate() error {
 	if c.Version == "" {
 		return fmt.Errorf("config version must not be empty")
@@ -54,9 +86,22 @@ func (c WorkspaceConfig) Validate() error {
 	default:
 		return fmt.Errorf("unsupported profile %q (supported: %q, %q)", c.Profile, ProfileDev, ProfileDesktop)
 	}
+	if c.VCPUCount < 1 || c.VCPUCount > 32 {
+		return fmt.Errorf("vcpu_count must be between 1 and 32 (got %d)", c.VCPUCount)
+	}
+	if c.MemSizeMiB < 256 || c.MemSizeMiB > 65536 {
+		return fmt.Errorf("mem_size_mib must be between 256 and 65536 (got %d)", c.MemSizeMiB)
+	}
+	if c.HomeSizeMB < 256 || c.HomeSizeMB > 1048576 {
+		return fmt.Errorf("home_size_mb must be between 256 and 1048576 (got %d)", c.HomeSizeMB)
+	}
 	for _, pkg := range c.Packages {
-		if strings.TrimSpace(pkg) == "" {
+		trimmed := strings.TrimSpace(pkg)
+		if trimmed == "" {
 			return fmt.Errorf("package name must not be empty")
+		}
+		if !validPackageName.MatchString(trimmed) {
+			return fmt.Errorf("invalid package name %q", pkg)
 		}
 	}
 	if c.IdlePolicy.TimeoutMinutes < 0 {

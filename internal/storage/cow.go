@@ -218,6 +218,32 @@ func (m *Manager) HasSnapshot(disks *WorkspaceDisks) bool {
 	return true
 }
 
+// ClearSnapshot deletes saved Firecracker memory/CPU state so the next start performs a cold boot.
+func (m *Manager) ClearSnapshot(disks *WorkspaceDisks) error {
+	for _, name := range []string{"vmstate.bin", "mem.bin"} {
+		if err := os.Remove(filepath.Join(disks.SnapshotDir, name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// UpgradeRootFS replaces the workspace's OS rootfs.ext4 with a fresh CoW clone of the golden image
+// and invalidates any old memory snapshot while preserving the persistent /home/dev volume.
+func (m *Manager) UpgradeRootFS(workspaceID string) error {
+	disks, err := m.WorkspaceDisks(workspaceID)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(disks.WorkDir); os.IsNotExist(err) {
+		return ErrWorkspaceNotFound
+	}
+	if err := cloneCoW(m.GoldenRootFS, disks.RootFSPath); err != nil {
+		return fmt.Errorf("upgrade rootfs from golden image: %w", err)
+	}
+	return m.ClearSnapshot(disks)
+}
+
 func cloneCoW(src, dst string) error {
 	tmp := dst + ".tmp"
 	_ = os.Remove(tmp)
