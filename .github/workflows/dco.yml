@@ -1,0 +1,74 @@
+name: DCO & Signed Commits
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  # Mirrors Chain-Risk/.github/.github/workflows/reusable-dco.yml (free & open-source).
+  # Complements the CNCF DCO-2 GitHub App and GitHub signed-commit ruleset.
+  dco-and-signatures:
+    name: DCO & Signed Commits
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify DCO Signed-off-by trailers and cryptographic signatures
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const prNumber = context.payload.pull_request.number;
+
+            const commits = await github.paginate(github.rest.pulls.listCommits, {
+              owner,
+              repo,
+              pull_number: prNumber,
+              per_page: 100,
+            });
+
+            const dcoRegex = /^Signed-off-by:\s+.+\s+<[^<>\s]+@[^<>\s]+>\s*$/im;
+            const botLogins = new Set(['dependabot[bot]', 'renovate[bot]', 'github-actions[bot]']);
+
+            const rows = [];
+            let dcoFailed = false;
+
+            for (const c of commits) {
+              const shortSha = c.sha.slice(0, 7);
+              const isMerge = (c.parents || []).length > 1;
+              const isBot = c.author && botLogins.has(c.author.login);
+              const msg = c.commit?.message || '';
+              const firstLine = msg.split('\n')[0].slice(0, 60).replace(/\|/g, '\\|');
+              const hasDCO = isMerge || isBot || dcoRegex.test(msg);
+              const verified = Boolean(c.commit?.verification?.verified) || isBot;
+              const sigReason = c.commit?.verification?.reason || 'unsigned';
+
+              if (!hasDCO) dcoFailed = true;
+
+              rows.push(`| \`${shortSha}\` | ${firstLine} | ${hasDCO ? '✅ Pass' : '❌ Missing'} | ${verified ? '✅ Verified' : `⚠️ ${sigReason}`} |`);
+            }
+
+            const summary = [
+              '### DCO & Commit Signature Summary',
+              '',
+              '| Commit | Subject | DCO (`Signed-off-by`) | Signature |',
+              '| :--- | :--- | :--- | :--- |',
+              ...rows,
+              '',
+            ];
+            if (dcoFailed) {
+              summary.push('#### How to fix');
+              summary.push('```bash');
+              summary.push('git commit --amend -s -S --no-edit');
+              summary.push('# Or for multiple commits:');
+              summary.push('git rebase --signoff origin/main && git push --force-with-lease');
+              summary.push('```');
+            }
+            await core.summary.addRaw(summary.join('\n') + '\n').write();
+
+            if (dcoFailed) {
+              core.setFailed('One or more commits are missing a valid DCO `Signed-off-by: Name <email>` trailer.');
+            }

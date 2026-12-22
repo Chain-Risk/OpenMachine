@@ -4,9 +4,24 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+
+env:
+  CI_GATE_TRUSTED: '["OWNER","MEMBER","COLLABORATOR"]'
 
 jobs:
-  build-and-test:
+  lint-and-validate:
+    name: Lint, Vet & Security Checks
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'ok-to-test') ||
+      github.event.pull_request.author_association == 'OWNER' ||
+      github.event.pull_request.author_association == 'MEMBER' ||
+      github.event.pull_request.author_association == 'COLLABORATOR'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,7 +29,119 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: stable
+          cache: false
+
+      - name: Check Go formatting (gofmt)
+        run: |
+          UNFORMATTED=$(gofmt -l cmd internal)
+          if [ -n "$UNFORMATTED" ]; then
+            echo "Unformatted Go files:" >&2
+            echo "$UNFORMATTED" >&2
+            exit 1
+          fi
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Check shell script syntax (bash -n)
+        run: |
+          bash -n deploy/smoke-test-kvm.sh
+          bash -n image/build-rootfs.sh
+
+      - name: Validate workflow & apko YAML syntax
+        run: |
+          python3 -c '
+          import glob, sys
+          try:
+              import yaml
+          except ImportError:
+              print("PyYAML not preinstalled; installing...")
+              import subprocess
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "pyyaml"])
+              import yaml
+          files = glob.glob(".github/workflows/*.yml") + glob.glob("image/*.yaml")
+          for f in sorted(files):
+              with open(f) as fh:
+                  yaml.safe_load(fh)
+              print(f"OK: {f}")
+          '
+
+      - name: Run govulncheck (Go vulnerability scan)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+  rust-tests:
+    name: Rust Guest Agent Tests
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'ok-to-test') ||
+      github.event.pull_request.author_association == 'OWNER' ||
+      github.event.pull_request.author_association == 'MEMBER' ||
+      github.event.pull_request.author_association == 'COLLABORATOR'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust (musl)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Run cargo test
+        run: cargo test --verbose
+
+      - name: Write Rust test summary
+        if: always()
+        run: |
+          echo "### Rust Guest Agent Tests: \`${{ job.status }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  go-tests:
+    name: Go Race Tests
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'ok-to-test') ||
+      github.event.pull_request.author_association == 'OWNER' ||
+      github.event.pull_request.author_association == 'MEMBER' ||
+      github.event.pull_request.author_association == 'COLLABORATOR'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Run go test -race
+        run: go test -race -v ./...
+
+      - name: Write Go test summary
+        if: always()
+        run: |
+          echo "### Go Race Tests: \`${{ job.status }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  build-images:
+    name: Build Binaries & Wolfi Images
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(github.event.pull_request.labels.*.name, 'ok-to-test') ||
+      github.event.pull_request.author_association == 'OWNER' ||
+      github.event.pull_request.author_association == 'MEMBER' ||
+      github.event.pull_request.author_association == 'COLLABORATOR'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
           cache: false
 
       - name: Set up Rust (musl)
@@ -27,22 +154,46 @@ jobs:
           sudo apt-get update && sudo apt-get install -y e2fsprogs curl jq
           go install chainguard.dev/apko@latest
 
-      - name: Run Rust & Go race tests
-        run: |
-          cargo test
-          go vet ./...
-          go test -race -v ./...
-
-      - name: Build binaries & Wolfi rootfs
+      - name: Build binaries & Wolfi rootfs (dev + desktop)
         run: |
           make build
-          make image
+          PROFILE=dev make image
+          PROFILE=desktop make image
 
-      - name: Upload Wolfi SPDX SBOM
+      - name: Upload Wolfi SPDX SBOMs
         uses: actions/upload-artifact@v4
         with:
-          name: wolfi-dev-spdx-sbom
-          path: image/out/dev-x86_64/sbom-index.spdx.json
+          name: wolfi-spdx-sboms
+          path: |
+            image/out/dev-x86_64/sbom-index.spdx.json
+            image/out/desktop-x86_64/sbom-index.spdx.json
+
+      - name: Upload build bundle for KVM smoke test
+        uses: actions/upload-artifact@v4
+        with:
+          name: kvm-smoke-bundle
+          retention-days: 1
+          path: |
+            bin/openmachine
+            bin/openmachine-hostd
+            bin/openmachine-edge
+            bin/openmachine-agent
+            image/out/dev-x86_64/rootfs.ext4
+
+  kvm-smoke-test:
+    name: Live Firecracker KVM Smoke Test
+    needs: [build-images]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download build bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: kvm-smoke-bundle
+
+      - name: Restore executable permissions
+        run: chmod +x bin/openmachine bin/openmachine-hostd bin/openmachine-edge bin/openmachine-agent
 
       - name: Run Live Firecracker KVM Smoke Test
         run: |
@@ -59,3 +210,35 @@ jobs:
           rm -rf "release-${FC_VER}-${ARCH}"
           curl -fL -o image/out/vmlinux.bin "https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.11/${ARCH}/vmlinux-6.1.102"
           ./deploy/smoke-test-kvm.sh
+
+  ci-summary:
+    name: CI Summary
+    needs: [lint-and-validate, rust-tests, go-tests, build-images, kvm-smoke-test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish granular CI status summary
+        run: |
+          {
+            echo "## OpenMachine CI Summary"
+            echo ""
+            echo "| Check | Status |"
+            echo "| :--- | :--- |"
+            echo "| Lint, Vet & Security Checks | \`${{ needs.lint-and-validate.result }}\` |"
+            echo "| Rust Guest Agent Tests | \`${{ needs.rust-tests.result }}\` |"
+            echo "| Go Race Tests | \`${{ needs.go-tests.result }}\` |"
+            echo "| Build Binaries & Wolfi Images | \`${{ needs.build-images.result }}\` |"
+            echo "| Live Firecracker KVM Smoke Test | \`${{ needs.kvm-smoke-test.result }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for result in \
+            "${{ needs.lint-and-validate.result }}" \
+            "${{ needs.rust-tests.result }}" \
+            "${{ needs.go-tests.result }}" \
+            "${{ needs.build-images.result }}" \
+            "${{ needs.kvm-smoke-test.result }}"; do
+            if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
+              echo "One or more CI checks failed; see individual job statuses above." >&2
+              exit 1
+            fi
+          done

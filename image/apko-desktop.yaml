@@ -19,10 +19,12 @@ contents:
     - chrony
     - libstdc++
     - zlib
-    - labwc
-    - wayvnc
-    - foot
-    - font-dejavu
+    - Xvfb
+    - openbox
+    - x11vnc
+    - xterm
+    - ttf-dejavu
+    - fontconfig
     - mesa
 
 accounts:
@@ -85,6 +87,4 @@ archs:
 environment:
   PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
   LANG: C.UTF-8
-  XDG_RUNTIME_DIR: /tmp/xdg-runtime
-  WLR_BACKENDS: headless
-  WLR_LIBINPUT_NO_DEVICES: "1"
+  DISPLAY: ":0"

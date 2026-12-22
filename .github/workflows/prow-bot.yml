@@ -1,0 +1,187 @@
+name: Chain-Risk Prow Approval Bot
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  handle-pr:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate contributor trust and label PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const prNumber = pr.number;
+            const author = pr.user.login;
+            const assoc = pr.author_association;
+            const action = context.payload.action;
+
+            const trustedAssociations = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+            const trustedBots = new Set(['dependabot[bot]', 'renovate[bot]', 'github-actions[bot]']);
+
+            let isTrusted = trustedAssociations.has(assoc) || trustedBots.has(author);
+            if (!isTrusted) {
+              try {
+                const perm = await github.rest.repos.getCollaboratorPermissionLevel({
+                  owner,
+                  repo,
+                  username: author,
+                });
+                isTrusted = ['admin', 'maintain', 'write'].includes(perm.data.permission);
+              } catch {
+                // External contributor.
+              }
+            }
+
+            const existingLabels = new Set((pr.labels || []).map(l => l.name));
+            const ensureLabel = async (name, color, description) => {
+              try {
+                await github.rest.issues.createLabel({ owner, repo, name, color, description });
+              } catch (err) {
+                if (err.status !== 422) throw err;
+              }
+            };
+
+            if (isTrusted) {
+              await ensureLabel('ok-to-test', '0e8a16', 'Authorized maintainer approved CI execution');
+              if (!existingLabels.has('ok-to-test')) {
+                await github.rest.issues.addLabels({ owner, repo, issue_number: prNumber, labels: ['ok-to-test'] });
+              }
+              if (existingLabels.has('needs-ok-to-test')) {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: prNumber, name: 'needs-ok-to-test' }).catch(() => {});
+              }
+              return;
+            }
+
+            await ensureLabel('needs-ok-to-test', 'fbca04', 'Waiting for authorized maintainer /ok-to-test approval');
+            if (action === 'synchronize' && existingLabels.has('ok-to-test')) {
+              await github.rest.issues.removeLabel({ owner, repo, issue_number: prNumber, name: 'ok-to-test' }).catch(() => {});
+            }
+            if (!existingLabels.has('needs-ok-to-test')) {
+              await github.rest.issues.addLabels({ owner, repo, issue_number: prNumber, labels: ['needs-ok-to-test'] });
+            }
+
+            const marker = '<!-- chain-risk-prow-bot -->';
+            const comments = await github.rest.issues.listComments({ owner, repo, issue_number: prNumber, per_page: 100 });
+            const alreadyPrompted = comments.data.some(c => (c.body || '').includes(marker));
+            if (!alreadyPrompted || action === 'synchronize') {
+              const reason = action === 'synchronize'
+                ? 'New commits were pushed to this external PR, so CI approval has been reset.'
+                : `Thanks for contributing, @${author}! Because this PR is from an external contributor, CI is paused until a maintainer reviews the diff.`;
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: prNumber,
+                body: [
+                  marker,
+                  '### CI Approval Required (`needs-ok-to-test`)',
+                  reason,
+                  '',
+                  'An authorized maintainer (`OWNER`, `MEMBER`, or `COLLABORATOR`) can approve CI by commenting:',
+                  '```text',
+                  '/ok-to-test',
+                  '```',
+                  'Other supported commands: `/retest`, `/hold`, `/unhold`, `/lgtm`.',
+                ].join('\n'),
+              });
+            }
+
+  handle-command:
+    if: github.event_name == 'issue_comment' && github.event.issue.pull_request != null
+    runs-on: ubuntu-latest
+    steps:
+      - name: Process Prow-style slash command
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const body = (context.payload.comment.body || '').trim();
+            const lines = body.split(/\r?\n/).map(l => l.trim());
+            const cmdMatch = lines.find(l => /^\/(ok-to-test|retest|hold|unhold|lgtm)\b/i.test(l));
+            if (!cmdMatch) return;
+
+            const cmd = cmdMatch.match(/^\/([a-z-]+)/i)[1].toLowerCase();
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const prNumber = context.payload.issue.number;
+            const commenter = context.payload.comment.user.login;
+            const assoc = context.payload.comment.author_association;
+
+            const trustedAssociations = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+            let isAuthorized = trustedAssociations.has(assoc);
+            if (!isAuthorized) {
+              try {
+                const perm = await github.rest.repos.getCollaboratorPermissionLevel({
+                  owner,
+                  repo,
+                  username: commenter,
+                });
+                isAuthorized = ['admin', 'maintain', 'write'].includes(perm.data.permission);
+              } catch {
+                isAuthorized = false;
+              }
+            }
+
+            if (!isAuthorized) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: prNumber,
+                body: `@${commenter} is not authorized to run \`/${cmd}\`. Only repository maintainers (\`OWNER\`, \`MEMBER\`, or \`COLLABORATOR\`) may trigger this command.`,
+              });
+              return;
+            }
+
+            const ensureLabel = async (name, color, description) => {
+              try {
+                await github.rest.issues.createLabel({ owner, repo, name, color, description });
+              } catch (err) {
+                if (err.status !== 422) throw err;
+              }
+            };
+
+            await github.rest.reactions.createForIssueComment({
+              owner,
+              repo,
+              comment_id: context.payload.comment.id,
+              content: '+1',
+            }).catch(() => {});
+
+            if (cmd === 'ok-to-test' || cmd === 'retest') {
+              await ensureLabel('ok-to-test', '0e8a16', 'Authorized maintainer approved CI execution');
+              await github.rest.issues.removeLabel({ owner, repo, issue_number: prNumber, name: 'needs-ok-to-test' }).catch(() => {});
+              if (cmd === 'retest') {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: prNumber, name: 'ok-to-test' }).catch(() => {});
+              }
+              await github.rest.issues.addLabels({ owner, repo, issue_number: prNumber, labels: ['ok-to-test'] });
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: prNumber,
+                body: cmd === 'ok-to-test'
+                  ? `CI approved by @${commenter} — added \`ok-to-test\`. Gated workflows will now run.`
+                  : `Retest requested by @${commenter} — re-applied \`ok-to-test\` to re-trigger gated CI checks.`,
+              });
+            } else if (cmd === 'hold') {
+              await ensureLabel('do-not-merge/hold', 'b60205', 'PR is held from merging');
+              await github.rest.issues.addLabels({ owner, repo, issue_number: prNumber, labels: ['do-not-merge/hold'] });
+              await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: `PR placed on hold by @${commenter}. Comment \`/unhold\` to remove.` });
+            } else if (cmd === 'unhold') {
+              await github.rest.issues.removeLabel({ owner, repo, issue_number: prNumber, name: 'do-not-merge/hold' }).catch(() => {});
+              await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: `Hold removed by @${commenter}.` });
+            } else if (cmd === 'lgtm') {
+              await ensureLabel('lgtm', '1d76db', 'Approved by a maintainer');
+              await github.rest.issues.addLabels({ owner, repo, issue_number: prNumber, labels: ['lgtm'] });
+              await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body: `Marked \`lgtm\` by @${commenter}.` });
+            }

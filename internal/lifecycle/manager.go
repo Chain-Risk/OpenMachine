@@ -768,13 +768,17 @@ func readLineExact(conn net.Conn, maxBytes int) (string, error) {
 }
 
 func (m *Manager) sendControlMessage(workspaceID string, msg vsock.ControlMessage) (*vsock.ControlMessage, error) {
+	return m.sendControlMessageTimeout(workspaceID, msg, 3*time.Second)
+}
+
+func (m *Manager) sendControlMessageTimeout(workspaceID string, msg vsock.ControlMessage, timeout time.Duration) (*vsock.ControlMessage, error) {
 	conn, err := m.DialGuestVsock(workspaceID, vsock.ControlPort)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
 
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(timeout))
 	reader := bufio.NewReader(conn)
 
 	// Consume initial greeting heartbeat

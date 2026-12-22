@@ -194,3 +194,40 @@ func TestEdgeUIServingPortPreviewAndAPIProxy(t *testing.T) {
 		t.Fatalf("expected 401 for unauth /api/workspaces, got %d", rec.Code)
 	}
 }
+
+func TestEdgeCookieAuthAndConsumerUI(t *testing.T) {
+	sock := startMockHostd(t, http.StatusOK)
+	h := newEdgeHandler(&edgeConfig{
+		AdminSock: sock,
+		AuthToken: "cookie-secret",
+		Domain:    "openmachine.dev",
+	})
+
+	// UI contains RFB canvas, Simple/Pro mode toggle, and modal container.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := rec.Body.String()
+	for _, needle := range []string{"vnc-canvas", "Simple Mode", "modal-bg", "App Store", "Files"} {
+		if !strings.Contains(body, needle) {
+			t.Fatalf("UI missing expected feature marker %q", needle)
+		}
+	}
+
+	// Wrong token returns 401.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/auth", bytes.NewBufferString(`{"token":"wrong"}`)))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for bad auth token, got %d", rec.Code)
+	}
+
+	// Valid token returns HttpOnly om_session cookie that authenticates /api/ and WS requests.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/auth", bytes.NewBufferString(`{"token":"cookie-secret"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from /api/auth, got %d", rec.Code)
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) == 0 || cookies[0].Name != "om_session" || !cookies[0].HttpOnly {
+		t.Fatalf("expected HttpOnly om_session cookie, got %+v", cookies)
+	}
+}

@@ -11,15 +11,20 @@ const (
 type MessageType string
 
 const (
-	MsgHeartbeat     MessageType = "heartbeat"
-	MsgTelemetry     MessageType = "telemetry"
-	MsgSnapshotWake  MessageType = "snapshot_wake"
-	MsgIdleCountdown MessageType = "idle_countdown"
-	MsgKeepAliveAck  MessageType = "keep_alive_ack"
-	MsgSync          MessageType = "sync"
-	MsgInjectSecrets MessageType = "inject_secrets"
-	MsgClearSecrets  MessageType = "clear_secrets"
-	MsgUploadFile    MessageType = "upload_file"
+	MsgHeartbeat       MessageType = "heartbeat"
+	MsgTelemetry       MessageType = "telemetry"
+	MsgSnapshotWake    MessageType = "snapshot_wake"
+	MsgIdleCountdown   MessageType = "idle_countdown"
+	MsgKeepAliveAck    MessageType = "keep_alive_ack"
+	MsgSync            MessageType = "sync"
+	MsgInjectSecrets   MessageType = "inject_secrets"
+	MsgClearSecrets    MessageType = "clear_secrets"
+	MsgUploadFile      MessageType = "upload_file"
+	MsgListFiles       MessageType = "list_files"
+	MsgDownloadFile    MessageType = "download_file"
+	MsgDeleteFile      MessageType = "delete_file"
+	MsgInstallPackages MessageType = "install_packages"
+	MsgRemovePackages  MessageType = "remove_packages"
 )
 
 type ControlMessage struct {
