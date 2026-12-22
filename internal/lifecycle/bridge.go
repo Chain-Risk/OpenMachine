@@ -56,10 +56,13 @@ done <- struct{}{}
 <-done
 }
 
-// GetRuntime returns a snapshot of the workspace runtime metadata.
+// GetRuntime returns a copy of the workspace runtime metadata.
 func (m *Manager) GetRuntime(workspaceID string) (*WorkspaceRuntime, bool) {
-m.mu.RLock()
-defer m.mu.RUnlock()
-rt, ok := m.vms[workspaceID]
-return rt, ok
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rt, ok := m.vms[workspaceID]
+	if !ok {
+		return nil, false
+	}
+	return cloneRuntime(rt), true
 }
