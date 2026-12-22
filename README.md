@@ -5,7 +5,7 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Go: stdlib-only](https://img.shields.io/badge/Go-zero--external--deps-00ADD8.svg)](go.mod)
 
-**Cloud-native personal Linux workstation built on Wolfi OS, Firecracker KVM microVMs, `AF_VSOCK`, and a consumer-ready macOS-style Web Desktop.**
+**Cloud-native personal Linux workstation built on Wolfi OS, Firecracker KVM microVMs, `AF_VSOCK`, and a consumer-ready interactive OS-style Web Desktop.**
 
 OpenMachine runs hardware-isolated developer and desktop environments as Firecracker microVMs on Linux hosts. Each workspace combines a reproducible `glibc`-compatible Wolfi rootfs (`apko` + SPDX SBOM), a persistent `/home/dev` volume (`/dev/vdb`), sub-second snapshot-on-idle hibernation, declarative `.openmachine.yaml` policies, FinOps cost-cutting, optional Jailer sandboxing, and zero-config remote access over `AF_VSOCK` and RFC 6455 WebSockets.
 
