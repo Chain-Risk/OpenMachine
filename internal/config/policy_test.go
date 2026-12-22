@@ -117,6 +117,10 @@ func TestParseYAMLErrors(t *testing.T) {
 		{"negative timeout", "idle_policy:\n  timeout_minutes: -5\n", "timeout_minutes"},
 		{"negative countdown", "idle_policy:\n  countdown_seconds: -1\n", "countdown_seconds"},
 		{"port out of range", "idle_policy:\n  keep_alive_ports: [70000]\n", "invalid port"},
+		{"invalid vcpu", "vcpu_count: 64\n", "vcpu_count"},
+		{"invalid mem", "mem_size_mib: 64\n", "mem_size_mib"},
+		{"invalid home size", "home_size_mb: 10\n", "home_size_mb"},
+		{"unsafe package name", "packages: [\"curl;rm\"]\n", "invalid package name"},
 		{"tabs disallowed", "idle_policy:\n\ttimeout_minutes: 5\n", "tabs"},
 		{"orphan list item", "- orphaned\n", "unexpected list item"},
 	}
@@ -152,5 +156,25 @@ func TestFindConfigFileAndLoadFile(t *testing.T) {
 	}
 	if cfg.IdlePolicy.TimeoutMinutes != 7 {
 		t.Fatalf("timeout_minutes = %d, want 7", cfg.IdlePolicy.TimeoutMinutes)
+	}
+}
+
+func TestParseYAMLScheduleAndEphemeral(t *testing.T) {
+	cfg, err := ParseYAML([]byte(`
+ephemeral: true
+schedule:
+  sleep_at: "19:00"
+  wake_at: "09:00"
+  timezone: "Asia/Kolkata"
+  weekends_off: true
+`))
+	if err != nil {
+		t.Fatalf("ParseYAML failed: %v", err)
+	}
+	if !cfg.Ephemeral || cfg.Schedule == nil || cfg.Schedule.SleepAt != "19:00" || cfg.Schedule.WakeAt != "09:00" || cfg.Schedule.Timezone != "Asia/Kolkata" || !cfg.Schedule.WeekendsOff {
+		t.Fatalf("unexpected schedule/ephemeral config: %+v", cfg)
+	}
+	if _, err := ParseYAML([]byte("schedule:\n  sleep_at: \"25:99\"\n")); err == nil {
+		t.Fatal("expected invalid sleep_at to fail")
 	}
 }

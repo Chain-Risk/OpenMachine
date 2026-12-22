@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>OpenMachine — Personal Cloud Workstation</title>
+<style>
+  :root {
+    --bg-1: #0b1020; --bg-2: #161d3a; --bg-3: #2a1844;
+    --glass: rgba(24, 29, 48, 0.58); --glass-strong: rgba(20, 24, 42, 0.82);
+    --border: rgba(255, 255, 255, 0.14); --text: #f3f6fc; --muted: #9aa7c7;
+    --accent: #5ea0ff; --accent-2: #8b7bff; --green: #34d399; --amber: #fbbf24; --red: #f87171;
+    --shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  [data-theme="light"] {
+    --bg-1: #dce8ff; --bg-2: #eef2ff; --bg-3: #f5e6ff;
+    --glass: rgba(255, 255, 255, 0.62); --glass-strong: rgba(255, 255, 255, 0.86);
+    --border: rgba(15, 23, 42, 0.12); --text: #0f172a; --muted: #475569;
+    --accent: #2563eb; --accent-2: #7c3aed; --green: #059669; --amber: #d97706; --red: #dc2626;
+    --shadow: 0 20px 50px rgba(30, 41, 59, 0.14);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif; color: var(--text); overflow: hidden; }
+  body {
+    background:
+      radial-gradient(circle at 18% 20%, rgba(94, 160, 255, 0.35), transparent 44%),
+      radial-gradient(circle at 82% 18%, rgba(139, 123, 255, 0.32), transparent 42%),
+      radial-gradient(circle at 55% 88%, rgba(52, 211, 153, 0.18), transparent 45%),
+      linear-gradient(135deg, var(--bg-1), var(--bg-2) 55%, var(--bg-3));
+  }
+  .menubar {
+    position: fixed; top: 0; left: 0; right: 0; height: 34px; z-index: 40;
+    display: flex; align-items: center; justify-content: space-between; padding: 0 14px;
+    background: var(--glass); backdrop-filter: blur(22px) saturate(160%);
+    border-bottom: 1px solid var(--border); font-size: 12.5px;
+  }
+  .menu-group { display: flex; align-items: center; gap: 10px; }
+  .brand { font-weight: 700; letter-spacing: -0.02em; display: flex; align-items: center; gap: 7px; }
+  .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 0 12px var(--accent); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px;
+    background: rgba(255,255,255,0.08); border: 1px solid var(--border); color: var(--text);
+    cursor: pointer; font-size: 11.5px; transition: background .15s;
+  }
+  .pill:hover { background: rgba(255,255,255,0.16); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .dot.running { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .dot.hibernated { background: var(--accent); }
+  .dot.stopped { background: var(--muted); }
+  .dot.archived { background: var(--amber); }
+
+  .stage {
+    position: fixed; inset: 34px 0 86px 0; padding: 20px 26px; display: flex; flex-direction: column; gap: 14px;
+  }
+  .spaces-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .space-pills { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+  .space-pill {
+    padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border);
+    background: var(--glass); backdrop-filter: blur(16px); color: var(--muted);
+    font-size: 12.5px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+    transition: all .2s ease; white-space: nowrap;
+  }
+  .space-pill.active { color: var(--text); background: var(--glass-strong); border-color: var(--accent); transform: translateY(-1px); }
+
+  .window {
+    flex: 1; min-height: 0; border-radius: 16px; border: 1px solid var(--border);
+    background: var(--glass); backdrop-filter: blur(26px) saturate(165%);
+    box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden;
+  }
+  .win-head {
+    height: 40px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--border); background: rgba(255,255,255,0.03);
+  }
+  .traffic { display: flex; gap: 7px; align-items: center; }
+  .traffic span { width: 11px; height: 11px; border-radius: 50%; display: block; }
+  .traffic .r { background: #ff5f57; } .traffic .y { background: #febc2e; } .traffic .g { background: #28c840; }
+  .win-title { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+  .win-body { flex: 1; overflow-y: auto; padding: 20px; display: grid; gap: 16px; align-content: start; }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+  .card {
+    padding: 16px; border-radius: 13px; border: 1px solid var(--border);
+    background: var(--glass-strong); display: flex; flex-direction: column; gap: 10px;
+  }
+  .card h3 { margin: 0; font-size: 13.5px; font-weight: 650; }
+  .kpi { font-size: 26px; font-weight: 700; letter-spacing: -0.03em; }
+  .sub { font-size: 12px; color: var(--muted); }
+
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  button.btn {
+    border: 1px solid var(--border); background: rgba(255,255,255,0.09); color: var(--text);
+    padding: 7px 13px; border-radius: 9px; font-size: 12.5px; font-weight: 500; cursor: pointer;
+    transition: transform .12s, background .15s;
+  }
+  button.btn:hover { background: rgba(255,255,255,0.18); transform: translateY(-1px); }
+  button.btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; color: #fff; }
+  button.btn.danger { background: rgba(248, 113, 113, 0.16); border-color: rgba(248,113,113,0.4); color: var(--red); }
+
+  input, select {
+    background: rgba(0,0,0,0.22); border: 1px solid var(--border); color: var(--text);
+    border-radius: 8px; padding: 7px 10px; font-size: 12.5px; outline: none; width: 100%;
+  }
+  [data-theme="light"] input, [data-theme="light"] select { background: rgba(255,255,255,0.75); }
+  code, pre {
+    font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+    background: rgba(0,0,0,0.25); padding: 3px 6px; border-radius: 6px;
+  }
+  .bar { height: 10px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden; display: flex; }
+  .bar > .seg-hib { background: linear-gradient(90deg, var(--accent), var(--green)); }
+  .bar > .seg-run { background: var(--amber); }
+
+  .dropzone {
+    border: 2px dashed var(--border); border-radius: 14px; padding: 36px 20px; text-align: center;
+    transition: border-color .15s, background .15s; cursor: pointer;
+  }
+  .dropzone.over { border-color: var(--accent); background: rgba(94, 160, 255, 0.12); }
+
+  .app-card {
+    padding: 14px; border-radius: 12px; border: 1px solid var(--border); background: rgba(255,255,255,0.04);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .dock-wrap { position: fixed; bottom: 14px; left: 0; right: 0; display: flex; justify-content: center; z-index: 45; pointer-events: none; }
+  .dock {
+    pointer-events: auto; display: flex; align-items: flex-end; gap: 10px; padding: 8px 14px;
+    border-radius: 20px; border: 1px solid var(--border); background: var(--glass);
+    backdrop-filter: blur(24px) saturate(180%); box-shadow: var(--shadow);
+  }
+  .dock-item {
+    position: relative; width: 48px; height: 48px; border-radius: 13px; border: 1px solid var(--border);
+    background: linear-gradient(145deg, rgba(255,255,255,0.18), rgba(255,255,255,0.04));
+    display: flex; align-items: center; justify-content: center; font-size: 21px; cursor: pointer;
+    transition: transform .16s cubic-bezier(.2,.8,.2,1);
+  }
+  .dock-item:hover { transform: translateY(-10px) scale(1.18); }
+  .dock-item.active::after {
+    content: ""; position: absolute; bottom: -6px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent);
+  }
+
+  .palette-bg {
+    position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,0.45); backdrop-filter: blur(6px);
+    display: none; align-items: flex-start; justify-content: center; padding-top: 14vh;
+  }
+  .palette-bg.open { display: flex; }
+  .palette {
+    width: min(560px, 92vw); border-radius: 16px; border: 1px solid var(--border);
+    background: var(--glass-strong); backdrop-filter: blur(30px); box-shadow: var(--shadow); overflow: hidden;
+  }
+  .palette input { border: none; border-bottom: 1px solid var(--border); border-radius: 0; padding: 15px 18px; font-size: 15px; background: transparent; }
+  .palette-list { max-height: 300px; overflow-y: auto; }
+  .palette-item { padding: 11px 18px; display: flex; justify-content: space-between; cursor: pointer; font-size: 13px; border-bottom: 1px solid rgba(255,255,255,0.04); }
+  .palette-item:hover { background: rgba(94, 160, 255, 0.2); }
+
+  .toast {
+    position: fixed; top: 46px; right: 18px; z-index: 90; padding: 10px 14px; border-radius: 10px;
+    background: var(--glass-strong); border: 1px solid var(--border); box-shadow: var(--shadow);
+    font-size: 12.5px; display: none;
+  }
+  .toast.show { display: block; }
+  .ring-wrap { display: inline-flex; align-items: center; gap: 6px; }
+</style>
+</head>
+<body>
+  <header class="menubar">
+    <div class="menu-group">
+      <div class="brand"><span class="brand-dot"></span>OpenMachine</div>
+      <span class="pill" id="menu-ws">No workspace</span>
+      <span class="pill" id="menu-cpu">CPU —</span>
+      <span class="pill ring-wrap" id="menu-countdown" style="display:none" onclick="keepAlive()">
+        <svg width="14" height="14" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="2.5"/><circle id="cd-arc" cx="10" cy="10" r="8" fill="none" stroke="var(--amber)" stroke-width="2.5" stroke-dasharray="50.26" stroke-dashoffset="0" transform="rotate(-90 10 10)"/></svg>
+        <span id="cd-text">Sleeping</span>
+      </span>
+    </div>
+    <div class="menu-group">
+      <span class="pill" id="menu-saved" onclick="setTab('finops')">Saved $0.00</span>
+      <span class="pill" onclick="togglePalette()">⌘K Spotlight</span>
+      <span class="pill" onclick="toggleTheme()" title="Toggle light/dark theme">◐</span>
+    </div>
+  </header>
+
+  <main class="stage" id="swipe-stage">
+    <div class="spaces-bar">
+      <div class="space-pills" id="space-pills"></div>
+      <div class="btn-row">
+        <button class="btn" onclick="createWorkspacePrompt()">+ New Space</button>
+        <button class="btn" onclick="refreshAll()">↻ Refresh</button>
+      </div>
+    </div>
+
+    <section class="window">
+      <div class="win-head">
+        <div class="traffic"><span class="r"></span><span class="y"></span><span class="g"></span></div>
+        <div class="win-title" id="win-title">Spaces Overview</div>
+        <div class="sub" id="win-hint">Swipe or use ← / → to switch Spaces</div>
+      </div>
+      <div class="win-body" id="win-body"></div>
+    </section>
+  </main>
+
+  <div class="dock-wrap">
+    <nav class="dock" id="dock">
+      <div class="dock-item active" data-tab="overview" title="Spaces & Controls" onclick="setTab('overview')">🖥️</div>
+      <div class="dock-item" data-tab="desktop" title="Live Desktop (WayVNC)" onclick="setTab('desktop')">🪟</div>
+      <div class="dock-item" data-tab="files" title="Drag & Drop Files" onclick="setTab('files')">📁</div>
+      <div class="dock-item" data-tab="checkpoints" title="Time Machine Checkpoints" onclick="setTab('checkpoints')">🕰️</div>
+      <div class="dock-item" data-tab="apps" title="App Store (Packages)" onclick="setTab('apps')">🛍️</div>
+      <div class="dock-item" data-tab="finops" title="Cloud Savings & Right-Sizing" onclick="setTab('finops')">💸</div>
+      <div class="dock-item" data-tab="settings" title="Workspace Settings & Auth" onclick="setTab('settings')">⚙️</div>
+    </nav>
+  </div>
+
+  <div class="palette-bg" id="palette-bg" onclick="if(event.target===this)togglePalette()">
+    <div class="palette">
+      <input id="palette-input" placeholder="Search workspaces, actions, or apps… (Esc to close)" oninput="renderPalette()" />
+      <div class="palette-list" id="palette-list"></div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+<script>
+const APP_CATALOG = [
+  { id: "go", name: "Go", desc: "Go compiler & toolchain" },
+  { id: "nodejs", name: "Node.js", desc: "JavaScript runtime & npm" },
+  { id: "python-3.12", name: "Python 3.12", desc: "Python interpreter" },
+  { id: "rust", name: "Rust", desc: "Cargo & rustc toolchain" },
+  { id: "ripgrep", name: "Ripgrep", desc: "Blazing-fast code search" },
+  { id: "jq", name: "jq", desc: "JSON processor CLI" },
+  { id: "tmux", name: "tmux", desc: "Terminal multiplexer" },
+  { id: "neovim", name: "Neovim", desc: "Modern modal editor" },
+  { id: "labwc", name: "Labwc", desc: "Translucent Wayland compositor" },
+  { id: "wayvnc", name: "WayVNC", desc: "Headless VNC streaming" },
+];
+
+let state = {
+  workspaces: [],
+  finops: null,
+  checkpoints: [],
+  selectedId: null,
+  tab: "overview",
+  token: sessionStorage.getItem("om_token") || "",
+  lastError: "",
+};
+
+function authHeaders(extra = {}) {
+  const h = { ...extra };
+  if (state.token) h["Authorization"] = "Bearer " + state.token;
+  return h;
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch("/api" + path, { ...opts, headers: authHeaders(opts.headers || {}) });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${res.status}: ${text.trim() || res.statusText}`);
+  return text ? JSON.parse(text) : {};
+}
+
+function toast(msg, isErr = false) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.borderColor = isErr ? "var(--red)" : "var(--border)";
+  el.classList.add("show");
+  clearTimeout(window._toastT);
+  window._toastT = setTimeout(() => el.classList.remove("show"), 3200);
+}
+
+function currentWS() {
+  return state.workspaces.find(w => w.id === state.selectedId) || state.workspaces[0] || null;
+}
+
+function setTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll(".dock-item").forEach(el => el.classList.toggle("active", el.dataset.tab === tab));
+  if (tab === "checkpoints") loadCheckpoints();
+  render();
+}
+
+function selectWS(id) {
+  state.selectedId = id;
+  if (state.tab === "checkpoints") loadCheckpoints();
+  render();
+}
+
+async function refreshAll() {
+  try {
+    const [listRes, finRes] = await Promise.all([api("/workspaces"), api("/finops")]);
+    state.workspaces = listRes.workspaces || [];
+    state.finops = finRes;
+    state.lastError = "";
+    if (!state.selectedId && state.workspaces.length) state.selectedId = state.workspaces[0].id;
+    if (state.selectedId && !state.workspaces.find(w => w.id === state.selectedId)) {
+      state.selectedId = state.workspaces[0]?.id || null;
+    }
+  } catch (e) {
+    state.lastError = e.message;
+  }
+  render();
+}
+
+async function loadCheckpoints() {
+  const ws = currentWS();
+  if (!ws) return;
+  try {
+    const res = await api(`/workspaces/${encodeURIComponent(ws.id)}/checkpoints`);
+    state.checkpoints = res.checkpoints || [];
+  } catch { state.checkpoints = []; }
+  render();
+}
+
+async function wsAction(action, body = null, method = "POST") {
+  const ws = currentWS();
+  if (!ws) return;
+  try {
+    await api(`/workspaces/${encodeURIComponent(ws.id)}${action}`, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    toast(`${ws.id}: action succeeded`);
+    await refreshAll();
+    if (state.tab === "checkpoints") await loadCheckpoints();
+  } catch (e) { toast(e.message, true); }
+}
+
+function keepAlive() { return wsAction("/keep-alive"); }
+
+async function createWorkspacePrompt() {
+  const id = prompt("New workspace name (alphanumeric, -, _):");
+  if (!id) return;
+  try {
+    await api(`/workspaces/${encodeURIComponent(id)}/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ version: "1", profile: "wolfi-dev-base", vcpu_count: 2, mem_size_mib: 2048, home_size_mb: 4096 }),
+    });
+    state.selectedId = id;
+    toast(`Created Space "${id}"`);
+    await refreshAll();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function forkWorkspace() {
+  const ws = currentWS();
+  if (!ws) return;
+  const dst = prompt(`Fork "${ws.id}" to new workspace ID:`, `${ws.id}-fork`);
+  if (!dst) return;
+  await wsAction("/fork", { new_id: dst });
+  state.selectedId = dst;
+}
+
+async function createCheckpoint() {
+  const name = prompt("Checkpoint name (leave blank for timestamp):", "");
+  if (name === null) return;
+  await wsAction("/checkpoints", { name });
+}
+
+async function togglePackage(pkg) {
+  const ws = currentWS();
+  if (!ws) return;
+  const pkgs = new Set(ws.config.packages || []);
+  if (pkgs.has(pkg)) pkgs.delete(pkg); else pkgs.add(pkg);
+  const next = { ...ws.config, packages: Array.from(pkgs) };
+  await wsAction("/config", next, "PUT");
+}
+
+async function applyRecommendation(rec) {
+  const ws = state.workspaces.find(w => w.id === rec.workspace_id);
+  if (!ws) return;
+  state.selectedId = ws.id;
+  await wsAction("/config", { ...ws.config, vcpu_count: rec.recommended_vcpu, mem_size_mib: rec.recommended_mem_mib }, "PUT");
+}
+
+function handleFileUpload(file) {
+  const ws = currentWS();
+  if (!ws || !file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const b64 = String(reader.result).split(",")[1] || "";
+    try {
+      const res = await api(`/workspaces/${encodeURIComponent(ws.id)}/files`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, content_b64: b64 }),
+      });
+      toast(`Uploaded to ${res.saved}`);
+    } catch (e) { toast(e.message, true); }
+  };
+  reader.readAsDataURL(file);
+}
+
+function saveSettings() {
+  const ws = currentWS();
+  const tok = document.getElementById("cfg-token")?.value.trim() || "";
+  state.token = tok;
+  sessionStorage.setItem("om_token", tok);
+  if (!ws) { refreshAll(); toast("Saved token"); return; }
+  const cfg = {
+    ...ws.config,
+    profile: document.getElementById("cfg-profile").value,
+    vcpu_count: parseInt(document.getElementById("cfg-vcpu").value, 10) || 2,
+    mem_size_mib: parseInt(document.getElementById("cfg-mem").value, 10) || 2048,
+    ephemeral: document.getElementById("cfg-ephemeral").checked,
+    idle_policy: {
+      ...ws.config.idle_policy,
+      timeout_minutes: parseInt(document.getElementById("cfg-timeout").value, 10) || 0,
+      countdown_seconds: parseInt(document.getElementById("cfg-countdown").value, 10) || 0,
+    },
+    schedule: {
+      sleep_at: document.getElementById("cfg-sleep").value.trim(),
+      wake_at: document.getElementById("cfg-wake").value.trim(),
+      timezone: document.getElementById("cfg-tz").value.trim() || "Asia/Kolkata",
+      weekends_off: document.getElementById("cfg-wknd").checked,
+    },
+  };
+  wsAction("/config", cfg, "PUT");
+}
+
+function renderMenu() {
+  const ws = currentWS();
+  document.getElementById("menu-ws").innerHTML = ws
+    ? `<span class="dot ${ws.state}"></span>${ws.id} · ${ws.state}`
+    : "No workspace";
+  document.getElementById("menu-cpu").textContent = ws?.telemetry
+    ? `CPU ${ws.telemetry.cpu_load_1m.toFixed(2)} · PTY ${ws.telemetry.active_pty_count} · VNC ${ws.telemetry.active_vnc_clients}`
+    : "CPU —";
+  const cdWrap = document.getElementById("menu-countdown");
+  if (ws?.idle_countdown_seconds > 0) {
+    const total = ws.config?.idle_policy?.countdown_seconds || 60;
+    const frac = Math.max(0, Math.min(1, ws.idle_countdown_seconds / total));
+    document.getElementById("cd-arc").setAttribute("stroke-dashoffset", String((1 - frac) * 50.26));
+    document.getElementById("cd-text").textContent = `Sleeping in ${ws.idle_countdown_seconds}s · Keep Awake`;
+    cdWrap.style.display = "inline-flex";
+  } else {
+    cdWrap.style.display = "none";
+  }
+  const saved = state.finops?.total_saved_usd ?? 0;
+  document.getElementById("menu-saved").textContent = `Saved $${saved.toFixed(2)}`;
+}
+
+function renderSpacesBar() {
+  const pills = document.getElementById("space-pills");
+  pills.innerHTML = state.workspaces.map(w => `
+    <div class="space-pill ${w.id === currentWS()?.id ? "active" : ""}" onclick="selectWS('${w.id}')">
+      <span class="dot ${w.state}"></span>${w.id}
+    </div>`).join("");
+}
+
+function render() {
+  renderMenu();
+  renderSpacesBar();
+  const body = document.getElementById("win-body");
+  const title = document.getElementById("win-title");
+  const ws = currentWS();
+
+  if (state.lastError) {
+    body.innerHTML = `<div class="card"><h3>Connect to OpenMachine Edge</h3><div class="sub">${state.lastError}</div><div class="btn-row"><input id="inline-tok" placeholder="Bearer token (if enabled)" value="${state.token}" /><button class="btn primary" onclick="state.token=document.getElementById('inline-tok').value.trim();sessionStorage.setItem('om_token',state.token);refreshAll()">Connect</button></div></div>`;
+    return;
+  }
+
+  if (state.tab === "finops") {
+    title.textContent = "Cloud Savings & Right-Sizing Advisor";
+    const f = state.finops || {};
+    const pct = (f.overall_hibernated_pct || 0).toFixed(1);
+    const recs = f.recommendations || [];
+    body.innerHTML = `
+      <div class="grid-3">
+        <div class="card"><div class="sub">Estimated Saved</div><div class="kpi" style="color:var(--green)">$${(f.total_saved_usd||0).toFixed(2)}</div><div class="sub">${(f.total_saved_hours||0).toFixed(1)} hrs hibernated/archived</div></div>
+        <div class="card"><div class="sub">Active Compute</div><div class="kpi">$${(f.total_billed_usd||0).toFixed(2)}</div><div class="sub">${(f.total_running_hours||0).toFixed(1)} hrs running</div></div>
+        <div class="card"><div class="sub">Hibernation Ratio</div><div class="kpi">${pct}%</div><div class="bar"><div class="seg-hib" style="width:${pct}%"></div><div class="seg-run" style="width:${100-pct}%"></div></div></div>
+      </div>
+      <div class="card"><h3>Right-Sizing Recommendations</h3>
+        ${recs.length ? recs.map((r,i) => `<div class="app-card"><div><strong>${r.workspace_id}</strong><div class="sub">${r.current_vcpu} vCPU / ${r.current_mem_mib} MiB → ${r.recommended_vcpu} vCPU / ${r.recommended_mem_mib} MiB · ${r.reason}</div></div><button class="btn primary" onclick='applyRecommendation(${JSON.stringify(r)})'>Save ~$${r.monthly_savings_hint_usd}/mo</button></div>`).join("") : `<div class="sub">All workspaces look right-sized. Keep running workloads to gather telemetry samples.</div>`}
+      </div>
+      <div class="card"><h3>Spot / Preemptible Host Drain</h3><div class="sub">Gracefully hibernate every running microVM onto snapshots.</div><div class="btn-row"><button class="btn danger" onclick="api('/host/drain',{method:'POST'}).then(()=>{toast('All VMs drained');refreshAll()}).catch(e=>toast(e.message,true))">Drain Host Now</button></div></div>`;
+    return;
+  }
+
+  if (!ws) {
+    title.textContent = "Welcome to OpenMachine";
+    body.innerHTML = `<div class="card"><h3>Create your first personal Linux Space</h3><div class="sub">Zero-config Wolfi OS inside hardware-isolated Firecracker KVM microVMs.</div><div class="btn-row"><button class="btn primary" onclick="createWorkspacePrompt()">+ Create Space</button></div></div>`;
+    return;
+  }
+
+  if (state.tab === "overview") {
+    title.textContent = `${ws.id} · ${ws.config.profile}`;
+    const ports = ws.telemetry?.listening_ports || [];
+    body.innerHTML = `
+      <div class="grid-3">
+        <div class="card"><div class="sub">Status</div><div class="kpi" style="font-size:20px"><span class="dot ${ws.state}"></span> ${ws.state}</div><div class="sub">CID #${ws.guest_cid} · ${ws.config.vcpu_count} vCPU · ${ws.config.mem_size_mib} MiB</div></div>
+        <div class="card"><div class="sub">Space Savings</div><div class="kpi" style="color:var(--green)">$${(ws.usage?.estimated_saved_usd||0).toFixed(2)}</div><div class="sub">${(ws.usage?.hibernated_pct||0).toFixed(0)}% asleep</div></div>
+        <div class="card"><div class="sub">Idle Policy</div><div class="kpi" style="font-size:20px">${ws.config.idle_policy.timeout_minutes}m / ${ws.config.idle_policy.countdown_seconds}s</div><div class="sub">${ws.config.schedule?.sleep_at ? `Sleeps ${ws.config.schedule.sleep_at}` : "No schedule set"}</div></div>
+      </div>
+      <div class="card"><h3>Quick Actions</h3>
+        <div class="btn-row">
+          <button class="btn primary" onclick="wsAction('/start')">▶ Wake / Start</button>
+          <button class="btn" onclick="wsAction('/hibernate')">🌙 Hibernate</button>
+          <button class="btn" onclick="keepAlive()">☕ Keep Awake</button>
+          <button class="btn" onclick="forkWorkspace()">⑂ Fork Space</button>
+          <button class="btn" onclick="wsAction('/upgrade')">⬆ Upgrade OS</button>
+          <button class="btn" onclick="wsAction('/archive')">❄ Archive</button>
+          <button class="btn" onclick="wsAction('/unarchive')">☀ Unarchive</button>
+          <button class="btn danger" onclick="if(confirm('Delete ${ws.id}?'))wsAction('',null,'DELETE')">Delete</button>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card"><h3>One-Click Access</h3>
+          <div class="sub">SSH: <code>ssh ${ws.id}.openmachine.dev</code></div>
+          <div class="sub">VS Code: <code>openmachine code ${ws.id}</code></div>
+          <div class="sub">Desktop WebSocket: <code>/v1/workspaces/${ws.id}/ws?service=desktop</code></div>
+        </div>
+        <div class="card"><h3>Live Preview Ports</h3>
+          ${ports.length ? `<div class="btn-row">${ports.map(p => `<a class="btn" style="text-decoration:none" href="http://${p}-${ws.id}.openmachine.dev" target="_blank">:${p} ↗</a>`).join("")}</div>` : `<div class="sub">No listening dev servers detected yet.</div>`}
+        </div>
+      </div>`;
+  } else if (state.tab === "desktop") {
+    title.textContent = `${ws.id} · Wayland Desktop (labwc + wayvnc)`;
+    body.innerHTML = `<div class="card"><h3>Live Desktop Stream</h3><div class="sub">Connects over authenticated WebSocket-to-<code>AF_VSOCK:5900</code>. Ensure profile is <code>wolfi-desktop-base</code>.</div><div class="btn-row"><button class="btn primary" onclick="wsAction('/start')">Wake Desktop</button><button class="btn" onclick="navigator.clipboard?.writeText('openmachine desktop ${ws.id} 127.0.0.1:5900');toast('Copied VNC forward command')">Copy VNC Tunnel Command</button></div><div style="margin-top:8px;padding:18px;border-radius:12px;background:rgba(0,0,0,0.32);border:1px solid var(--border);font-size:12.5px">WebSocket endpoint: <code>/v1/workspaces/${ws.id}/ws?service=desktop</code> · Active VNC clients: <strong>${ws.telemetry?.active_vnc_clients ?? 0}</strong></div></div>`;
+  } else if (state.tab === "files") {
+    title.textContent = `${ws.id} · Drag & Drop File Bridge`;
+    body.innerHTML = `<div class="dropzone" id="dz" onclick="document.getElementById('file-pick').click()"><h3>Drop any file here</h3><div class="sub">Streams straight into <code>/home/dev/Downloads</code> via <code>AF_VSOCK</code>.</div><input id="file-pick" type="file" hidden onchange="handleFileUpload(this.files[0])" /></div>`;
+    const dz = document.getElementById("dz");
+    dz.ondragover = e => { e.preventDefault(); dz.classList.add("over"); };
+    dz.ondragleave = () => dz.classList.remove("over");
+    dz.ondrop = e => { e.preventDefault(); dz.classList.remove("over"); handleFileUpload(e.dataTransfer.files[0]); };
+  } else if (state.tab === "checkpoints") {
+    title.textContent = `${ws.id} · Time Machine Checkpoints`;
+    body.innerHTML = `<div class="card"><div class="btn-row" style="justify-content:space-between;align-items:center"><h3>Saved Snapshots</h3><button class="btn primary" onclick="createCheckpoint()">+ Create Checkpoint</button></div>
+      ${state.checkpoints.length ? state.checkpoints.map(c => `<div class="app-card"><div><strong>${c.name}</strong><div class="sub">${new Date(c.created_at).toLocaleString()} · ${c.has_mem_state?"Disk + Memory":"Disk only"}</div></div><div class="btn-row"><button class="btn" onclick="wsAction('/checkpoints/${encodeURIComponent(c.name)}/restore')">Restore</button><button class="btn danger" onclick="wsAction('/checkpoints/${encodeURIComponent(c.name)}',null,'DELETE')">Delete</button></div></div>`).join("") : `<div class="sub">No checkpoints yet. Create one before risky upgrades.</div>`}</div>`;
+  } else if (state.tab === "apps") {
+    title.textContent = `${ws.id} · App Store (Zero-Terminal Wolfi Packages)`;
+    const installed = new Set(ws.config.packages || []);
+    body.innerHTML = `<div class="grid-2">${APP_CATALOG.map(a => `<div class="app-card"><div><strong>${a.name}</strong><div class="sub">${a.desc}</div></div><button class="btn ${installed.has(a.id)?"danger":"primary"}" onclick="togglePackage('${a.id}')">${installed.has(a.id)?"Remove":"Install"}</button></div>`).join("")}</div>`;
+  } else if (state.tab === "settings") {
+    title.textContent = `${ws.id} · Policy, Schedule & Auth`;
+    body.innerHTML = `<div class="card"><h3>Compute & Lifecycle</h3>
+      <div class="grid-2">
+        <label class="sub">Profile<select id="cfg-profile"><option value="wolfi-dev-base" ${ws.config.profile==="wolfi-dev-base"?"selected":""}>wolfi-dev-base</option><option value="wolfi-desktop-base" ${ws.config.profile==="wolfi-desktop-base"?"selected":""}>wolfi-desktop-base</option></select></label>
+        <label class="sub">vCPU Count<input id="cfg-vcpu" type="number" min="1" max="32" value="${ws.config.vcpu_count}" /></label>
+        <label class="sub">Memory (MiB)<input id="cfg-mem" type="number" min="256" max="65536" step="256" value="${ws.config.mem_size_mib}" /></label>
+        <label class="sub">Idle Timeout (min)<input id="cfg-timeout" type="number" min="0" value="${ws.config.idle_policy.timeout_minutes}" /></label>
+        <label class="sub">Countdown (sec)<input id="cfg-countdown" type="number" min="0" value="${ws.config.idle_policy.countdown_seconds}" /></label>
+        <label class="sub" style="display:flex;align-items:center;gap:8px;padding-top:18px"><input id="cfg-ephemeral" type="checkbox" style="width:auto" ${ws.config.ephemeral?"checked":""}/> Ephemeral sandbox (auto-delete on sleep)</label>
+      </div>
+      <h3>Office-Hours Schedule</h3>
+      <div class="grid-2">
+        <label class="sub">Sleep At (HH:MM)<input id="cfg-sleep" placeholder="19:00" value="${ws.config.schedule?.sleep_at||""}" /></label>
+        <label class="sub">Wake At (HH:MM)<input id="cfg-wake" placeholder="09:00" value="${ws.config.schedule?.wake_at||""}" /></label>
+        <label class="sub">Timezone<input id="cfg-tz" placeholder="Asia/Kolkata" value="${ws.config.schedule?.timezone||"Asia/Kolkata"}" /></label>
+        <label class="sub" style="display:flex;align-items:center;gap:8px;padding-top:18px"><input id="cfg-wknd" type="checkbox" style="width:auto" ${ws.config.schedule?.weekends_off?"checked":""}/> Sleep all weekend</label>
+      </div>
+      <h3>Edge Auth Token</h3>
+      <input id="cfg-token" type="password" placeholder="Optional Bearer token" value="${state.token}" />
+      <div class="btn-row"><button class="btn primary" onclick="saveSettings()">Save Settings</button></div>
+    </div>`;
+  }
+}
+
+function toggleTheme() {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+}
+
+function togglePalette() {
+  const bg = document.getElementById("palette-bg");
+  bg.classList.toggle("open");
+  if (bg.classList.contains("open")) {
+    const inp = document.getElementById("palette-input");
+    inp.value = "";
+    renderPalette();
+    setTimeout(() => inp.focus(), 20);
+  }
+}
+
+function renderPalette() {
+  const q = document.getElementById("palette-input").value.toLowerCase();
+  const actions = [
+    ...state.workspaces.map(w => ({ label: `Switch to Space: ${w.id}`, hint: w.state, run: () => selectWS(w.id) })),
+    { label: "Wake / Start Active Space", hint: "Action", run: () => wsAction("/start") },
+    { label: "Hibernate Active Space", hint: "Cost Save", run: () => wsAction("/hibernate") },
+    { label: "Keep Space Awake", hint: "Cancel Countdown", run: () => keepAlive() },
+    { label: "Fork Active Space", hint: "CoW Clone", run: () => forkWorkspace() },
+    { label: "Create Time-Machine Checkpoint", hint: "Snapshot", run: () => createCheckpoint() },
+    { label: "Open Cloud Savings & Right-Sizing", hint: "FinOps", run: () => setTab("finops") },
+    { label: "Open App Store", hint: "Packages", run: () => setTab("apps") },
+    { label: "Open File Drop Bridge", hint: "Upload", run: () => setTab("files") },
+    { label: "Toggle Dark / Light Theme", hint: "Appearance", run: () => toggleTheme() },
+  ].filter(a => a.label.toLowerCase().includes(q) || a.hint.toLowerCase().includes(q));
+  document.getElementById("palette-list").innerHTML = actions.map((a, i) =>
+    `<div class="palette-item" onclick="window._pal[${i}]();togglePalette()"><span>${a.label}</span><span class="sub">${a.hint}</span></div>`
+  ).join("");
+  window._pal = actions.map(a => a.run);
+}
+
+// Keyboard shortcuts: Cmd/Ctrl+K for Spotlight, ArrowLeft/ArrowRight to swipe Spaces.
+document.addEventListener("keydown", e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); togglePalette(); }
+  if (e.key === "Escape") document.getElementById("palette-bg").classList.remove("open");
+  if (document.activeElement?.tagName === "INPUT" || !state.workspaces.length) return;
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    const idx = state.workspaces.findIndex(w => w.id === currentWS()?.id);
+    const next = (idx + (e.key === "ArrowRight" ? 1 : -1) + state.workspaces.length) % state.workspaces.length;
+    selectWS(state.workspaces[next].id);
+  }
+});
+
+// Touch/trackpad swipe support for switching Spaces.
+let touchStartX = null;
+document.getElementById("swipe-stage").addEventListener("touchstart", e => { touchStartX = e.touches[0].clientX; });
+document.getElementById("swipe-stage").addEventListener("touchend", e => {
+  if (touchStartX === null || state.workspaces.length < 2) return;
+  const dx = e.changedTouches[0].clientX - touchStartX;
+  touchStartX = null;
+  if (Math.abs(dx) < 60) return;
+  const idx = state.workspaces.findIndex(w => w.id === currentWS()?.id);
+  const next = (idx + (dx < 0 ? 1 : -1) + state.workspaces.length) % state.workspaces.length;
+  selectWS(state.workspaces[next].id);
+});
+
+refreshAll();
+setInterval(refreshAll, 5000);
+</script>
+</body>
+</html>

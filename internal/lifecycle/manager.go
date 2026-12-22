@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/openmachine-dev/openmachine/internal/config"
+	"github.com/openmachine-dev/openmachine/internal/finops"
 	"github.com/openmachine-dev/openmachine/internal/storage"
 	"github.com/openmachine-dev/openmachine/internal/vmm"
 	"github.com/openmachine-dev/openmachine/internal/vsock"
@@ -30,6 +31,7 @@ const (
 	StateRunning      State = "running"
 	StateSnapshotting State = "snapshotting"
 	StateHibernated   State = "hibernated"
+	StateArchived     State = "archived"
 )
 
 var (
@@ -43,7 +45,10 @@ type WorkspaceRuntime struct {
 	ID                 string
 	State              State
 	GuestCID           uint32
+	Archived           bool
 	Config             config.WorkspaceConfig
+	Usage              finops.UsageStats
+	Recommendation     *finops.Recommendation
 	Disks              *storage.WorkspaceDisks
 	VMM                *vmm.FirecrackerClient
 	LastTelemetry      *vsock.GuestTelemetry
@@ -57,15 +62,24 @@ type watchdogEntry struct {
 }
 
 type Manager struct {
-	mu              sync.RWMutex
-	firecrackerBin  string
-	kernelPath      string
-	store           *storage.Manager
-	vms             map[string]*WorkspaceRuntime
-	watchdogs       map[string]watchdogEntry
-	nextWatchdogGen uint64
-	nextCID         uint32
-	nowFn           func() time.Time
+	mu                sync.RWMutex
+	firecrackerBin    string
+	kernelPath        string
+	store             *storage.Manager
+	vms               map[string]*WorkspaceRuntime
+	watchdogs         map[string]watchdogEntry
+	secrets           map[string]map[string]string // in-memory only; never written to disk or snapshots
+	nextWatchdogGen   uint64
+	nextCID           uint32
+	nowFn             func() time.Time
+	netCfg            *vmm.NetConfig
+	jailerCfg         *vmm.JailerConfig
+	shutdownMode      string // "hibernate" (default) or "stop"
+	pricing           finops.Pricing
+	coldStore         storage.ColdStore
+	goldenSnapshotDir string
+	maxCheckpoints    int
+	useDiffSnapshots  bool
 }
 
 func NewManager(firecrackerBin, kernelPath string, store *storage.Manager) *Manager {
@@ -75,8 +89,47 @@ func NewManager(firecrackerBin, kernelPath string, store *storage.Manager) *Mana
 		store:          store,
 		vms:            make(map[string]*WorkspaceRuntime),
 		watchdogs:      make(map[string]watchdogEntry),
+		secrets:        make(map[string]map[string]string),
 		nextCID:        3,
 		nowFn:          time.Now,
+		shutdownMode:   "hibernate",
+		pricing:        finops.DefaultPricing(),
+		maxCheckpoints: 5,
+	}
+}
+
+// SetNetworkConfig configures a host TAP interface and guest IP/gateway/DNS settings for new cold boots.
+func (m *Manager) SetNetworkConfig(cfg *vmm.NetConfig) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cfg == nil || cfg.HostDevName == "" {
+		m.netCfg = nil
+		return
+	}
+	cp := *cfg
+	m.netCfg = &cp
+}
+
+// SetJailerConfig enables running Firecracker microVMs inside the Jailer sandbox.
+func (m *Manager) SetJailerConfig(cfg *vmm.JailerConfig) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cfg == nil || cfg.BinaryPath == "" {
+		m.jailerCfg = nil
+		return
+	}
+	cp := *cfg
+	m.jailerCfg = &cp
+}
+
+// SetShutdownMode sets how ShutdownAll handles running VMs ("hibernate" or "stop").
+func (m *Manager) SetShutdownMode(mode string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if mode == "stop" {
+		m.shutdownMode = "stop"
+	} else {
+		m.shutdownMode = "hibernate"
 	}
 }
 
@@ -110,6 +163,8 @@ func (m *Manager) LoadPersistedState() error {
 			cfg       config.WorkspaceConfig
 			cid       uint32
 			state     State
+			archived  bool
+			usage     finops.UsageStats
 			updatedAt time.Time
 			dirty     bool
 		)
@@ -126,19 +181,24 @@ func (m *Manager) LoadPersistedState() error {
 			dirty = true
 		} else {
 			cfg = meta.Config
-			if cfg.Version == "" {
-				cfg = config.DefaultWorkspaceConfig()
+			before := cfg
+			cfg.ApplyDefaults()
+			if cfg.VCPUCount != before.VCPUCount || cfg.MemSizeMiB != before.MemSizeMiB || cfg.HomeSizeMB != before.HomeSizeMB || cfg.Version != before.Version || cfg.Profile != before.Profile {
 				dirty = true
 			}
 			cid = meta.GuestCID
 			state = State(meta.State)
+			archived = meta.Archived
+			usage = meta.Usage
 			updatedAt = meta.UpdatedAt
 		}
 
 		// No live hypervisor process exists after restart; normalize active states.
 		switch state {
 		case StateRunning, StateBooting, StateSnapshotting, "":
-			if m.store.HasSnapshot(disks) {
+			if archived {
+				state = StateArchived
+			} else if m.store.HasSnapshot(disks) {
 				state = StateHibernated
 			} else {
 				state = StateStopped
@@ -147,7 +207,11 @@ func (m *Manager) LoadPersistedState() error {
 			dirty = true
 		case StateHibernated:
 			if !m.store.HasSnapshot(disks) {
-				state = StateStopped
+				if archived {
+					state = StateArchived
+				} else {
+					state = StateStopped
+				}
 				updatedAt = m.now()
 				dirty = true
 			}
@@ -161,7 +225,9 @@ func (m *Manager) LoadPersistedState() error {
 			ID:        id,
 			State:     state,
 			GuestCID:  cid,
+			Archived:  archived,
 			Config:    cfg,
+			Usage:     usage,
 			Disks:     disks,
 			UpdatedAt: updatedAt,
 		}
@@ -170,7 +236,9 @@ func (m *Manager) LoadPersistedState() error {
 				ID:        id,
 				State:     string(state),
 				GuestCID:  cid,
+				Archived:  archived,
 				Config:    cfg,
+				Usage:     usage,
 				UpdatedAt: updatedAt,
 			})
 		}
@@ -214,11 +282,47 @@ func resolveHostSSHPubKeyB64() string {
 	return ""
 }
 
+func (m *Manager) buildBootArgs(cfg config.WorkspaceConfig, netCfg *vmm.NetConfig) string {
+	bootArgs := "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/sbin/openmachine-agent"
+	if cfg.Profile != "" {
+		bootArgs += " openmachine.profile=" + cfg.Profile
+	}
+	if pubB64 := resolveHostSSHPubKeyB64(); pubB64 != "" {
+		bootArgs += " openmachine.pubkey=" + pubB64
+	}
+	if len(cfg.Packages) > 0 {
+		encoded := base64.StdEncoding.EncodeToString([]byte(strings.Join(cfg.Packages, ",")))
+		bootArgs += " openmachine.packages=" + encoded
+	}
+	if netCfg != nil && netCfg.GuestIP != "" {
+		bootArgs += " openmachine.net=" + netCfg.GuestIP + "," + netCfg.GatewayIP + "," + netCfg.DNS
+	}
+	return bootArgs
+}
+
+func (m *Manager) effectiveNetConfig(cid uint32) *vmm.NetConfig {
+	m.mu.RLock()
+	base := m.netCfg
+	m.mu.RUnlock()
+	if base == nil || base.HostDevName == "" {
+		return nil
+	}
+	cp := *base
+	if cp.IfaceID == "" {
+		cp.IfaceID = "eth0"
+	}
+	if cp.GuestMAC == "" {
+		cp.GuestMAC = fmt.Sprintf("06:00:ac:10:%02x:%02x", (cid>>8)&0xff, cid&0xff)
+	}
+	return &cp
+}
+
 // StartOrWake boots a workspace from snapshot if available, otherwise performs a cold boot.
 func (m *Manager) StartOrWake(ctx context.Context, workspaceID string, cfg config.WorkspaceConfig) (*WorkspaceRuntime, error) {
 	if err := storage.ValidateWorkspaceID(workspaceID); err != nil {
 		return nil, err
 	}
+	cfg.ApplyDefaults()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -236,17 +340,20 @@ func (m *Manager) StartOrWake(ctx context.Context, workspaceID string, cfg confi
 		cid = m.nextCID
 		m.nextCID++
 	}
+	var jailerCfg *vmm.JailerConfig
+	if m.jailerCfg != nil {
+		cp := *m.jailerCfg
+		jailerCfg = &cp
+	}
 	m.mu.Unlock()
 
-	disks, err := m.store.Provision(workspaceID, 4096)
+	disks, err := m.store.Provision(workspaceID, cfg.HomeSizeMB)
 	if err != nil {
 		return nil, err
 	}
 
-	bootArgs := "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/sbin/openmachine-agent"
-	if pubB64 := resolveHostSSHPubKeyB64(); pubB64 != "" {
-		bootArgs += " openmachine.pubkey=" + pubB64
-	}
+	netCfg := m.effectiveNetConfig(cid)
+	bootArgs := m.buildBootArgs(cfg, netCfg)
 
 	fc := vmm.NewFirecrackerClient(vmm.VMConfig{
 		WorkspaceID: workspaceID,
@@ -257,16 +364,41 @@ func (m *Manager) StartOrWake(ctx context.Context, workspaceID string, cfg confi
 		BootArgs:    bootArgs,
 		RootFSPath:  disks.RootFSPath,
 		HomeVolPath: disks.HomeVolPath,
-		VCPUCount:   2,
-		MemSizeMiB:  2048,
+		VCPUCount:   cfg.VCPUCount,
+		MemSizeMiB:  cfg.MemSizeMiB,
+		Network:     netCfg,
+		Jailer:      jailerCfg,
 	})
 
 	now := m.now()
+	var prevUsage finops.UsageStats
+	var wasArchived bool
+	m.mu.RLock()
+	if existing, exists := m.vms[workspaceID]; exists {
+		prevUsage = existing.Usage
+		wasArchived = existing.Archived || existing.State == StateArchived
+		if wasArchived {
+			prevUsage.Accumulate(string(existing.State), now, cfg.VCPUCount, cfg.MemSizeMiB, m.pricing)
+		}
+	}
+	goldenDir := m.goldenSnapshotDir
+	m.mu.RUnlock()
+
+	if wasArchived {
+		if _, err := m.Unarchive(workspaceID); err != nil {
+			return nil, fmt.Errorf("auto-unarchive failed: %w", err)
+		}
+	}
+	if !m.store.HasSnapshot(disks) && goldenDir != "" {
+		m.store.CloneGoldenSnapshot(goldenDir, disks)
+	}
+
 	rt := &WorkspaceRuntime{
 		ID:        workspaceID,
 		State:     StateBooting,
 		GuestCID:  cid,
 		Config:    cfg,
+		Usage:     prevUsage,
 		Disks:     disks,
 		VMM:       fc,
 		UpdatedAt: now,
@@ -298,20 +430,25 @@ func (m *Manager) StartOrWake(ctx context.Context, workspaceID string, cfg confi
 	}
 
 	m.setState(workspaceID, StateRunning)
+	m.injectSecrets(workspaceID)
 	out, _ := m.GetRuntime(workspaceID)
 	return out, nil
 }
 
-// Hibernate snapshots the microVM memory + CPU state + CoW disks and terminates the hypervisor process.
+// Hibernate clears ephemeral RAM secrets, snapshots the microVM state + CoW disks, and terminates Firecracker.
+// Ephemeral workspaces are automatically deleted instead of persisted.
 func (m *Manager) Hibernate(ctx context.Context, workspaceID string) error {
 	m.mu.RLock()
 	rt, ok := m.vms[workspaceID]
 	running := ok && rt.State == StateRunning && rt.VMM != nil
 	var vmmClient *vmm.FirecrackerClient
 	var disks *storage.WorkspaceDisks
+	var ephemeral, useDiff bool
 	if ok {
 		vmmClient = rt.VMM
 		disks = rt.Disks
+		ephemeral = rt.Config.Ephemeral
+		useDiff = m.useDiffSnapshots
 	}
 	m.mu.RUnlock()
 	if !ok {
@@ -323,8 +460,21 @@ func (m *Manager) Hibernate(ctx context.Context, workspaceID string) error {
 
 	m.stopWatchdog(workspaceID)
 	m.setCountdown(workspaceID, nil)
+
+	if ephemeral {
+		return m.Delete(ctx, workspaceID)
+	}
+
+	// Wipe RAM-only secrets and flush ext4 buffers before pausing the VM for snapshotting.
+	m.clearSecrets(workspaceID)
+	m.syncGuest(workspaceID)
 	m.setState(workspaceID, StateSnapshotting)
-	if err := vmmClient.CreateSnapshot(ctx, disks.SnapshotDir); err != nil {
+
+	snapType := "Full"
+	if useDiff && m.store.HasSnapshot(disks) {
+		snapType = "Diff"
+	}
+	if err := vmmClient.CreateSnapshotWithType(ctx, disks.SnapshotDir, snapType); err != nil {
 		m.setState(workspaceID, StateRunning)
 		return err
 	}
@@ -338,15 +488,10 @@ func (m *Manager) Hibernate(ctx context.Context, workspaceID string) error {
 	if cur, exists := m.vms[workspaceID]; exists {
 		cur.VMM = nil
 		cur.IdleCountdownUntil = nil
+		cur.Usage.Accumulate(string(StateRunning), m.now(), cur.Config.VCPUCount, cur.Config.MemSizeMiB, m.pricing)
 		cur.State = StateHibernated
 		cur.UpdatedAt = m.now()
-		_ = m.store.SaveMetadata(storage.WorkspaceMetadata{
-			ID:        cur.ID,
-			State:     string(cur.State),
-			GuestCID:  cur.GuestCID,
-			Config:    cur.Config,
-			UpdatedAt: cur.UpdatedAt,
-		})
+		m.persistMeta(cur)
 	}
 	m.mu.Unlock()
 	return nil
@@ -436,6 +581,100 @@ func (m *Manager) Delete(ctx context.Context, workspaceID string) error {
 		return nil
 	}
 	return err
+}
+
+// Upgrade swaps a workspace's OS rootfs.ext4 with the latest golden image and clears old memory snapshots
+// while keeping the persistent /home/dev volume intact. Running workspaces are stopped cleanly first.
+func (m *Manager) Upgrade(ctx context.Context, workspaceID string) (*WorkspaceRuntime, error) {
+	if err := storage.ValidateWorkspaceID(workspaceID); err != nil {
+		return nil, err
+	}
+	_ = ctx
+	m.stopWatchdog(workspaceID)
+
+	m.mu.Lock()
+	rt, exists := m.vms[workspaceID]
+	if !exists {
+		m.mu.Unlock()
+		return nil, ErrWorkspaceNotFound
+	}
+	if rt.State == StateSnapshotting {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("workspace %s is currently snapshotting", workspaceID)
+	}
+	running := rt.State == StateRunning && rt.VMM != nil
+	m.mu.Unlock()
+
+	if running {
+		m.syncGuest(workspaceID)
+	}
+
+	m.mu.Lock()
+	rt, exists = m.vms[workspaceID]
+	if !exists {
+		m.mu.Unlock()
+		return nil, ErrWorkspaceNotFound
+	}
+	vmmClient := rt.VMM
+	rt.VMM = nil
+	rt.IdleCountdownUntil = nil
+	m.mu.Unlock()
+
+	if vmmClient != nil {
+		vmmClient.Stop()
+	}
+
+	if err := m.store.UpgradeRootFS(workspaceID); err != nil {
+		return nil, err
+	}
+
+	m.setState(workspaceID, StateStopped)
+	out, _ := m.GetRuntime(workspaceID)
+	return out, nil
+}
+
+// ShutdownAll cancels all watchdogs and cleanly hibernates or stops every live Firecracker microVM.
+func (m *Manager) ShutdownAll(ctx context.Context) {
+	m.mu.RLock()
+	mode := m.shutdownMode
+	ids := make([]string, 0, len(m.vms))
+	for id, rt := range m.vms {
+		if rt.VMM != nil {
+			ids = append(ids, id)
+		}
+	}
+	watchdogs := make([]string, 0, len(m.watchdogs))
+	for id := range m.watchdogs {
+		watchdogs = append(watchdogs, id)
+	}
+	m.mu.RUnlock()
+
+	for _, id := range watchdogs {
+		m.stopWatchdog(id)
+	}
+	for _, id := range ids {
+		if mode == "hibernate" {
+			if err := m.Hibernate(ctx, id); err == nil {
+				continue
+			} else {
+				log.Printf("[shutdown] hibernate failed for %s (%v); stopping process", id, err)
+			}
+		}
+		m.syncGuest(id)
+		m.mu.Lock()
+		rt, ok := m.vms[id]
+		var vmmClient *vmm.FirecrackerClient
+		if ok {
+			vmmClient = rt.VMM
+			rt.VMM = nil
+			rt.IdleCountdownUntil = nil
+		}
+		m.mu.Unlock()
+		if vmmClient != nil {
+			vmmClient.Stop()
+		}
+		m.setState(id, StateStopped)
+	}
 }
 
 // ListRuntimes returns sorted copies of all known workspace runtimes.
@@ -585,13 +824,18 @@ func (m *Manager) setState(id string, s State) {
 		m.mu.Unlock()
 		return
 	}
+	now := m.now()
+	rt.Usage.Accumulate(string(rt.State), now, rt.Config.VCPUCount, rt.Config.MemSizeMiB, m.pricing)
 	rt.State = s
-	rt.UpdatedAt = m.now()
+	rt.UpdatedAt = now
+	rt.Recommendation = finops.Advise(rt.ID, rt.Config.VCPUCount, rt.Config.MemSizeMiB, rt.Usage, m.pricing)
 	meta := storage.WorkspaceMetadata{
 		ID:        rt.ID,
 		State:     string(rt.State),
 		GuestCID:  rt.GuestCID,
+		Archived:  rt.Archived,
 		Config:    rt.Config,
+		Usage:     rt.Usage,
 		UpdatedAt: rt.UpdatedAt,
 	}
 	m.mu.Unlock()
@@ -617,7 +861,9 @@ func (m *Manager) persistLockedOut(rt *WorkspaceRuntime) {
 		ID:        rt.ID,
 		State:     string(rt.State),
 		GuestCID:  rt.GuestCID,
+		Archived:  rt.Archived,
 		Config:    rt.Config,
+		Usage:     rt.Usage,
 		UpdatedAt: rt.UpdatedAt,
 	})
 }
@@ -630,11 +876,19 @@ func cloneRuntime(rt *WorkspaceRuntime) *WorkspaceRuntime {
 	if rt.Config.Packages != nil {
 		cp.Config.Packages = append([]string(nil), rt.Config.Packages...)
 	}
+	if rt.Config.Schedule != nil {
+		s := *rt.Config.Schedule
+		cp.Config.Schedule = &s
+	}
 	if rt.Config.IdlePolicy.KeepAlivePorts != nil {
 		cp.Config.IdlePolicy.KeepAlivePorts = append([]int(nil), rt.Config.IdlePolicy.KeepAlivePorts...)
 	}
 	if rt.Config.IdlePolicy.KeepAliveProcesses != nil {
 		cp.Config.IdlePolicy.KeepAliveProcesses = append([]string(nil), rt.Config.IdlePolicy.KeepAliveProcesses...)
+	}
+	if rt.Recommendation != nil {
+		r := *rt.Recommendation
+		cp.Recommendation = &r
 	}
 	if rt.Disks != nil {
 		d := *rt.Disks

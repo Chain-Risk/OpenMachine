@@ -139,6 +139,7 @@ func (m *Manager) evaluateTelemetry(ctx context.Context, workspaceID string, tel
 		return false
 	}
 	rt.LastTelemetry = tel
+	rt.Usage.RecordCPU(tel.CPULoad1Min)
 	policy := rt.Config.IdlePolicy
 	hadCountdown := rt.IdleCountdownUntil != nil
 	var deadline time.Time
