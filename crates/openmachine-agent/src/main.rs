@@ -419,6 +419,11 @@ async fn step_system_clock() {
     }
 }
 
+fn reset_idle_timer() {
+    let mut guard = LAST_ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some(Instant::now());
+}
+
 async fn handle_control_stream<R, W>(reader: R, mut writer: W)
 where
     R: tokio::io::AsyncRead + Unpin,
@@ -460,6 +465,43 @@ where
                 telemetry: Some(collect_telemetry()),
                 payload: None,
             },
+            "idle_countdown" => {
+                let secs = msg
+                    .payload
+                    .as_ref()
+                    .and_then(|p| p.get("seconds_remaining"))
+                    .map(String::as_str)
+                    .unwrap_or("unknown");
+                eprintln!("[watchdog] idle countdown: {secs}s remaining before hibernate");
+                let mut payload = HashMap::new();
+                payload.insert("ack".into(), "true".into());
+                payload.insert("seconds_remaining".into(), secs.into());
+                ControlMessage {
+                    msg_type: "idle_countdown".into(),
+                    timestamp: Utc::now(),
+                    telemetry: Some(collect_telemetry()),
+                    payload: Some(payload),
+                }
+            }
+            "keep_alive_ack" => {
+                reset_idle_timer();
+                let reason = msg
+                    .payload
+                    .as_ref()
+                    .and_then(|p| p.get("reason"))
+                    .map(String::as_str)
+                    .unwrap_or("manual");
+                eprintln!("[watchdog] keep-alive acknowledged ({reason}); idle timer reset");
+                let mut payload = HashMap::new();
+                payload.insert("idle_reset".into(), "true".into());
+                payload.insert("reason".into(), reason.into());
+                ControlMessage {
+                    msg_type: "keep_alive_ack".into(),
+                    timestamp: Utc::now(),
+                    telemetry: Some(collect_telemetry()),
+                    payload: Some(payload),
+                }
+            }
             _ => continue,
         };
 
@@ -556,5 +598,73 @@ mod tests {
     fn test_collect_telemetry_runs() {
         let t = collect_telemetry();
         assert!(t.idle_seconds <= 5);
+    }
+
+    #[tokio::test]
+    async fn test_control_stream_idle_countdown_and_keep_alive() {
+        let (client, server) = tokio::io::duplex(4096);
+        let (sr, sw) = tokio::io::split(server);
+        let handle = tokio::spawn(handle_control_stream(sr, sw));
+
+        let (cr, mut cw) = tokio::io::split(client);
+        let mut lines = BufReader::new(cr).lines();
+
+        // Consume greeting heartbeat.
+        let hello = lines.next_line().await.unwrap().unwrap();
+        let hello_msg: ControlMessage = serde_json::from_str(&hello).unwrap();
+        assert_eq!(hello_msg.msg_type, "heartbeat");
+
+        // Send idle_countdown and verify ack + telemetry reply.
+        let mut cd_payload = HashMap::new();
+        cd_payload.insert("seconds_remaining".into(), "60".into());
+        let cd_req = ControlMessage {
+            msg_type: "idle_countdown".into(),
+            timestamp: Utc::now(),
+            telemetry: None,
+            payload: Some(cd_payload),
+        };
+        let mut raw = serde_json::to_string(&cd_req).unwrap();
+        raw.push('\n');
+        cw.write_all(raw.as_bytes()).await.unwrap();
+
+        let cd_line = lines.next_line().await.unwrap().unwrap();
+        let cd_resp: ControlMessage = serde_json::from_str(&cd_line).unwrap();
+        assert_eq!(cd_resp.msg_type, "idle_countdown");
+        assert!(cd_resp.telemetry.is_some());
+        assert_eq!(
+            cd_resp.payload.unwrap().get("ack").map(String::as_str),
+            Some("true")
+        );
+
+        // Set LAST_ACTIVE into the past and confirm keep_alive_ack resets it.
+        {
+            let mut guard = LAST_ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Instant::now().checked_sub(Duration::from_secs(120));
+        }
+
+        let mut ka_payload = HashMap::new();
+        ka_payload.insert("reason".into(), "manual".into());
+        let ka_req = ControlMessage {
+            msg_type: "keep_alive_ack".into(),
+            timestamp: Utc::now(),
+            telemetry: None,
+            payload: Some(ka_payload),
+        };
+        let mut raw = serde_json::to_string(&ka_req).unwrap();
+        raw.push('\n');
+        cw.write_all(raw.as_bytes()).await.unwrap();
+
+        let ka_line = lines.next_line().await.unwrap().unwrap();
+        let ka_resp: ControlMessage = serde_json::from_str(&ka_line).unwrap();
+        assert_eq!(ka_resp.msg_type, "keep_alive_ack");
+        assert_eq!(
+            ka_resp.payload.unwrap().get("idle_reset").map(String::as_str),
+            Some("true")
+        );
+        assert!(ka_resp.telemetry.unwrap().idle_seconds <= 2);
+
+        drop(lines);
+        drop(cw);
+        handle.await.unwrap();
     }
 }
