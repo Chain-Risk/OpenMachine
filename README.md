@@ -1,45 +1,62 @@
 # OpenMachine
 
-**Minimal cloud-native personal Linux workstation built on Wolfi OS, Firecracker microVMs, and `AF_VSOCK` tooling.**
+[![CI & KVM Smoke Test](https://github.com/Chain-Risk/OpenMachine/actions/workflows/ci.yml/badge.svg)](https://github.com/Chain-Risk/OpenMachine/actions/workflows/ci.yml)
+[![DCO & Signed Commits](https://github.com/Chain-Risk/OpenMachine/actions/workflows/dco.yml/badge.svg)](https://github.com/Chain-Risk/OpenMachine/actions/workflows/dco.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Go: stdlib-only](https://img.shields.io/badge/Go-zero--external--deps-00ADD8.svg)](go.mod)
 
-OpenMachine runs lightweight, hardware-isolated developer environments as Firecracker KVM microVMs on a bare-metal Linux host. Each workspace pairs a reproducible `glibc`-compatible Wolfi rootfs (`apko`) with a persistent `/home/dev` ext4 volume, full memory/CPU snapshotting, declarative `.openmachine.yaml` sizing and idle policies, optional Jailer sandboxing & TAP networking, and zero-network-config SSH/desktop tunneling over `AF_VSOCK` and WebSockets.
+**Cloud-native personal Linux workstation built on Wolfi OS, Firecracker KVM microVMs, `AF_VSOCK`, and a consumer-ready macOS-style Web Desktop.**
+
+OpenMachine runs hardware-isolated developer and desktop environments as Firecracker microVMs on Linux hosts. Each workspace combines a reproducible `glibc`-compatible Wolfi rootfs (`apko` + SPDX SBOM), a persistent `/home/dev` volume (`/dev/vdb`), sub-second snapshot-on-idle hibernation, declarative `.openmachine.yaml` policies, FinOps cost-cutting, optional Jailer sandboxing, and zero-config remote access over `AF_VSOCK` and RFC 6455 WebSockets.
+
+> **Project Maturity:** `v1.0.x` — maintained under [Chain-Risk](https://github.com/Chain-Risk) and **aligned with CNCF Sandbox standards** (open governance, Apache-2.0, DCO-2 + signed commits, SPDX SBOMs, Prow-style CI gating, reproducible benchmarks). OpenMachine is *not* currently an official CNCF project.
 
 ---
 
 ## Table of Contents
 
-- [Capabilities](#capabilities)
+- [Key Capabilities](#key-capabilities)
+- [Performance Highlights](#performance-highlights)
 - [Architecture](#architecture)
-- [Repository Structure](#repository-structure)
-- [Prerequisites](#prerequisites)
 - [Quick Start](#quick-start)
-- [CLI Usage (`openmachine`)](#cli-usage-openmachine)
+- [CLI Reference (`openmachine`)](#cli-reference-openmachine)
 - [Configuration (`.openmachine.yaml`)](#configuration-openmachineyaml)
 - [Daemon Flags & Environment Variables](#daemon-flags--environment-variables)
 - [Host Daemon HTTP API](#host-daemon-http-api)
-- [Remote SSH & WebSocket Tunneling](#remote-ssh--websocket-tunneling)
-- [Security & Jailer](#security--jailer)
-- [Testing & KVM Smoke Test](#testing--kvm-smoke-test)
-- [Systemd Deployment & Releases](#systemd-deployment--releases)
+- [Web Desktop & Remote Access](#web-desktop--remote-access)
+- [Security & Supply Chain](#security--supply-chain)
+- [Testing, Benchmarks & Releases](#testing-benchmarks--releases)
+- [Community, Governance & Contributing](#community-governance--contributing)
 - [License](#license)
 
 ---
 
-## Capabilities
+## Key Capabilities
 
-- **Dual Wolfi rootfs profiles (`image/apko-dev.yaml`, `image/apko-desktop.yaml`):** Reproducible `glibc`-compatible ext4 images with `apk-tools`, `openssh-server`, `git`, `curl`, `chrony`, `sudo`, and SPDX SBOMs. The `desktop` profile adds headless `labwc` + `wayvnc` with `openmachine.profile=` bootarg wiring and active VNC client telemetry.
-- **Firecracker microVM lifecycle (`internal/vmm`, `internal/storage`, `internal/lifecycle`):**
-  - Cold boot with configurable `vcpu_count`, `mem_size_mib`, and `home_size_mb` (`workspace.yaml` / `.openmachine.yaml`).
-  - Copy-on-Write rootfs clones (`cp --reflink=auto --sparse=always`) separated from the persistent `/home/dev` ext4 volume (`/dev/vdb`), plus `openmachine upgrade <id>` to swap the OS rootfs while preserving `/home/dev`.
-  - Full memory + CPU state snapshotting (`vmstate.bin` + `mem.bin`), sub-second restore with `chronyc makestep` clock resync, graceful `SIGINT`/`SIGTERM` shutdown (`-shutdown-mode=hibernate|stop`), and atomic `workspace.json` recovery across `openmachine-hostd` restarts.
-  - Optional Firecracker **Jailer** sandboxing (`-jailer`, `-jailer-uid`, `-jailer-gid`, `-jailer-chroot-base`) and host **TAP/NAT** guest networking (`-net-tap`, `-net-guest-ip`, `-net-gateway`, `-net-dns`).
-- **Guest PID 1 supervisor (`crates/openmachine-agent`):**
-  - Static Rust/musl init mounting kernel filesystems, configuring `lo` (`127.0.0.1/8`) and optional `eth0` (`openmachine.net=`), mounting `/dev/vdb` → `/home/dev`, injecting SSH keys, validating and installing declarative `.openmachine.yaml` `packages` (`apk add --no-cache`), and reaping zombies.
-  - Supervises `chronyd`, `sshd`, and (when `wolfi-desktop-base`) `labwc` + `wayvnc`; bridges `AF_VSOCK:2222` → `127.0.0.1:22` and `AF_VSOCK:5900` → `127.0.0.1:5900`; serves JSON control RPC on `AF_VSOCK:5000` (`heartbeat`, `telemetry`, `snapshot_wake`, `idle_countdown`, `keep_alive_ack`) including live `active_vnc_clients` tracking.
-- **Snapshot-on-Idle engine (`internal/lifecycle/watchdog.go`):** Deduplicated per-workspace watchdog with configurable graceful countdown (default `60s`), automatic abort on local activity or guest ack, and manual `keep-alive`.
-- **Hardened Edge & Remote SSH (`cmd/openmachine-edge`, `internal/wsutil`, `cmd/openmachine-cli`):**
-  - Bearer-token authentication (constant-time comparison), `hostd` status error propagation, loopback-only SSRF protection with explicit `-allowed-upstreams` allowlist, and `<workspace-id>.<domain>` subdomain routing.
-  - Zero-dependency RFC 6455 WebSocket-to-`AF_VSOCK` tunneling for SSH (`2222`) and desktop (`5900`), paired with `openmachine proxy` and `openmachine ssh-config`.
+| Area | Capabilities |
+| :--- | :--- |
+| **Isolation & Guest OS** | Firecracker KVM microVMs, optional **Jailer** (`chroot`, `seccomp`, UID/GID), `0600` admin UDS, Wolfi `dev` & `desktop` rootfs (`Xvfb`, `openbox`, `x11vnc`, `xterm`, `ttf-dejavu`, `fontconfig`, `mesa`) with SPDX SBOMs, static Rust/musl PID 1 agent. |
+| **Lifecycle & Storage** | Cold boot, CoW rootfs clones, persistent `/home/dev` ext4 (`/dev/vdb`), `upgrade` OS swap preserving `/home/dev` (with pre-stop guest `sync`), atomic `workspace.json` restart recovery, graceful `SIGINT`/`SIGTERM` shutdown. |
+| **Developer DX** | Instant CoW `fork`, Time-Machine `checkpoint` ring buffer, RAM-only `secrets` injection (`/run/openmachine/env`, wiped before snapshot), `upload`/browse/download/delete File Manager, live `apk` App Store, `code` VS Code Remote-SSH launch, `--ephemeral` sandboxes, `<port>-<id>.<domain>` live previews. |
+| **Cloud Cost-Cutting** | Snapshot-on-Idle engine (deduplicated watchdog, 60s countdown + `keep-alive`), FinOps savings meter & right-sizing advisor (`openmachine finops`), office-hours `schedule:` policy, `Diff` snapshots, cold archive offloading (local/HTTP S3/R2), golden snapshot pool, spot eviction drain. |
+| **Consumer Web Desktop** | Embedded zero-dependency macOS-style UI (`internal/ui/`) served by `openmachine-edge`: live **RFB 3.8 VNC canvas**, Simple/Pro mode toggle, glassmorphic modals, swipeable Spaces, floating Dock, `⌘K` Spotlight palette, countdown ring, File Manager, live App Store, and FinOps dashboard. |
+| **CI & Governance** | Granular split CI jobs (`gofmt`, `go vet`, `bash -n`, YAML, `govulncheck`, Rust tests, Go `-race` tests, `dev`+`desktop` builds, live KVM smoke test, aggregate summary), free open-source DCO + signature check, and Prow-style `/ok-to-test` approval bot. |
+
+---
+
+## Performance Highlights
+
+Measured on real hardware — see [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) for full methodology, environment specs, and reproduction commands.
+
+| Metric | Measured Result | Source |
+| :--- | ---: | :--- |
+| Snapshot wake + SSH reconnect (`demo`, `1024 MiB`) | **0.33 s** | Live Firecracker KVM CI ([`51087016600`](https://github.com/Chain-Risk/OpenMachine/actions/runs/51087016600)) |
+| Cold boot (`config` → `start` → SSH ready) | **1.11 s** | Live Firecracker KVM CI |
+| OS rootfs `upgrade` + verify `/home/dev` | **2.21 s** | Live Firecracker KVM CI |
+| Workspace `delete` | **0.03 s** | Live Firecracker KVM CI |
+| `BenchmarkUsageAccumulate` (FinOps meter) | **69.71 ns/op** (`0 allocs`) | `make bench` (Xeon 2.0 GHz, Go 1.24.3) |
+| `BenchmarkValidateWorkspaceID` | **505.3 ns/op** (`0 allocs`) | `make bench` |
+| `BenchmarkParseYAML` (`.openmachine.yaml`) | **27.24 µs/op** (`37 allocs`) | `make bench` |
 
 ---
 
@@ -47,79 +64,36 @@ OpenMachine runs lightweight, hardware-isolated developer environments as Firecr
 
 ```mermaid
 flowchart LR
-    CLI["openmachine CLI / SSH ProxyCommand"] -->|UDS or WebSocket| EDGE["openmachine-edge (:8090)"]
-    CLI -->|HTTP / Hijack over UDS| HOSTD["openmachine-hostd"]
-    EDGE -->|HTTP / Hijack over UDS| HOSTD
-    HOSTD -->|API Socket / Jailer| FC["Firecracker VMM"]
-    HOSTD -->|vsock.sock CONNECT| VSOCK["AF_VSOCK Multiplexer"]
-    FC --- AGENT["openmachine-agent (PID 1)"]
-    VSOCK -->|":5000 Control RPC"| AGENT
-    VSOCK -->|":2222 SSH Tunnel"| SSHD["sshd (127.0.0.1:22)"]
-    VSOCK -->|":5900 Desktop"| VNC["wayvnc (127.0.0.1:5900)"]
+    UI["Web Desktop (RFB 3.8 Canvas)"] -->|HTTP /api + WSS /ws| EDGE["openmachine-edge (:8090)"]
+    CLI["openmachine CLI / ProxyCommand"] -->|UDS or WSS| EDGE
+    CLI -->|HTTP / Hijack UDS| HOSTD["openmachine-hostd (0600 UDS)"]
+    EDGE -->|HTTP / Hijack UDS| HOSTD
+    HOSTD -->|API Socket / Jailer| FC["Firecracker MicroVM"]
+    HOSTD <-->|"AF_VSOCK :5000 Control"| AGENT["openmachine-agent (PID 1)"]
+    EDGE <-->|"AF_VSOCK :2222 / :5900"| AGENT
     AGENT --- HOME["/home/dev (/dev/vdb)"]
 ```
 
----
-
-## Repository Structure
-
-```text
-OpenMachine/
-├── cmd/
-│   ├── openmachine-cli/       # Local CLI, SSH launcher, ProxyCommand & ssh-config
-│   ├── openmachine-edge/      # Authenticated Wake-on-HTTP & WebSocket-to-vsock proxy
-│   └── openmachine-hostd/     # Firecracker host orchestrator daemon (HTTP over UDS)
-├── crates/
-│   └── openmachine-agent/     # Rust/musl guest PID 1 supervisor & AF_VSOCK RPC agent
-├── internal/
-│   ├── config/                # .openmachine.yaml parser, sizing defaults & validator
-│   ├── lifecycle/             # MicroVM lifecycle, persistence, upgrade, shutdown & watchdog
-│   ├── storage/               # CoW rootfs clones, sparse /home/dev, metadata & snapshots
-│   ├── vmm/                   # Firecracker HTTP client, Jailer & TAP network support
-│   ├── vsock/                 # Shared AF_VSOCK ports & control message types
-│   └── wsutil/                # Zero-dependency RFC 6455 WebSocket helper & stream bridge
-├── image/
-│   ├── apko-dev.yaml          # Minimal Wolfi developer rootfs manifest
-│   ├── apko-desktop.yaml      # Wolfi desktop rootfs manifest (labwc + wayvnc)
-│   ├── build-rootfs.sh        # Reproducible ext4 image & SPDX SBOM builder
-│   └── sshd_openmachine.conf  # Hardened sshd drop-in configuration
-├── deploy/
-│   ├── smoke-test-kvm.sh      # End-to-end live Firecracker KVM smoke test
-│   └── systemd/               # openmachine-hostd & openmachine-edge systemd units
-├── docs/
-│   └── SECURITY.md            # Isolation model, Jailer, edge hardening & SSH notes
-├── .github/workflows/
-│   ├── ci.yml                 # Race tests, rootfs build, SBOM & live KVM smoke test
-│   └── release.yml            # Versioned v* release builder with SHA256SUMS
-├── Makefile
-├── Cargo.toml
-└── go.mod
-```
-
----
-
-## Prerequisites
-
-- **Build host:** Linux with Go `1.24+`, Rust toolchain with target `x86_64-unknown-linux-musl`, `e2fsprogs` (`mkfs.ext4`), and either `apko` or `docker`.
-- **Runtime host (live microVMs):** Bare-metal or nested-virtualization Linux with readable/writable `/dev/kvm`, a Firecracker release binary (plus optional `jailer`), and an uncompressed Linux guest kernel (`vmlinux.bin`).
-- **SSH access:** OpenSSH client (`ssh`) and an Ed25519/RSA key pair (`OPENMACHINE_SSH_PUBKEY` / `OPENMACHINE_SSH_IDENTITY` or `~/.ssh/id_ed25519{,.pub}`).
+Deep dive: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (`AF_VSOCK` map, storage layout, idle state machine, desktop streaming flow).
 
 ---
 
 ## Quick Start
 
-### 1. Build binaries and Wolfi rootfs
+### Prerequisites
+
+- **Build:** Linux, Go `1.24+`, Rust (`x86_64-unknown-linux-musl`), `e2fsprogs`, and `apko` or `docker`.
+- **Runtime (microVMs):** `/dev/kvm` (readable/writable), Firecracker binary (optional `jailer`), uncompressed kernel (`vmlinux.bin`).
+
+### 1. Build binaries and Wolfi images
 
 ```bash
-make build          # builds bin/openmachine, bin/openmachine-hostd, bin/openmachine-edge, bin/openmachine-agent
-make image          # builds image/out/dev-x86_64/rootfs.ext4 + SPDX SBOM
-PROFILE=desktop make image  # builds the desktop rootfs image
+make build                   # builds Rust agent + Go binaries into bin/
+PROFILE=dev make image       # builds image/out/dev-x86_64/rootfs.ext4 + SPDX SBOM
+PROFILE=desktop make image   # builds image/out/desktop-x86_64/rootfs.ext4 + SPDX SBOM
 ```
 
-Supported `make` variables: `PROFILE` (`dev`|`desktop`), `ARCH` (`x86_64`|`aarch64`), `BIN_DIR` (`bin`).
-Supported `image/build-rootfs.sh` env vars: `PROFILE`, `ARCH`, `OUT_DIR`, `IMAGE_SIZE_MB` (default `2048`).
-
-### 2. Start `openmachine-hostd`
+### 2. Start `openmachine-hostd` and `openmachine-edge`
 
 ```bash
 export OPENMACHINE_SSH_PUBKEY="$(cat ~/.ssh/id_ed25519.pub)"
@@ -131,78 +105,74 @@ export OPENMACHINE_SSH_PUBKEY="$(cat ~/.ssh/id_ed25519.pub)"
   -firecracker=bin/firecracker \
   -admin-sock=/tmp/openmachine-hostd.sock \
   -admin-sock-mode=0600
+
+# Optional: start the Web Desktop & authenticated Wake-on-HTTP proxy
+./bin/openmachine-edge -listen=127.0.0.1:8090 -admin-sock=/tmp/openmachine-hostd.sock
 ```
 
-### 3. Boot, SSH, upgrade, hibernate, and delete a workspace
+### 3. Manage workspaces
 
 ```bash
 ./bin/openmachine start demo
-./bin/openmachine status demo
 ./bin/openmachine ssh demo
-./bin/openmachine upgrade demo     # swaps OS rootfs from golden image, keeps /home/dev
+./bin/openmachine fork demo demo-pr
+./bin/openmachine checkpoint create demo clean-state
+./bin/openmachine finops
+./bin/openmachine upgrade demo
 ./bin/openmachine hibernate demo
-./bin/openmachine list
 ```
 
 ---
 
-## CLI Usage (`openmachine`)
+## CLI Reference (`openmachine`)
 
 ```text
-usage: openmachine <list|start|hibernate|keep-alive|status|config|upgrade|delete|forward|desktop|proxy|ssh|ssh-config> [workspace-id] [args...]
+openmachine <list|finops|drain|start|hibernate|keep-alive|status|config|upgrade|fork|checkpoint|secrets|upload|archive|unarchive|delete|forward|desktop|proxy|ssh|ssh-config|code> [args...]
 ```
 
 | Command | Description |
 | :--- | :--- |
-| `openmachine list` | List all known workspaces with state, CID, policy, and telemetry. |
-| `openmachine start <id> [--config <path>]` | Cold-boot or snapshot-wake `<id>`. Auto-loads `.openmachine.yaml` (or `.openmachine.yml`) from cwd if `--config` is omitted. |
-| `openmachine status <id>` | Fetch runtime status, telemetry, policy, and active idle countdown. |
-| `openmachine keep-alive <id>` | Cancel any active idle countdown and send `keep_alive_ack` to reset the guest idle timer. |
-| `openmachine hibernate <id>` | Pause VM, snapshot memory/CPU + CoW disks, and stop Firecracker. |
-| `openmachine config <id> [--file <path>]` | Print active policy, or validate and persist a YAML/JSON policy file. |
-| `openmachine upgrade <id>` | Replace `rootfs.ext4` with the golden image and invalidate old snapshots while preserving `/home/dev`. |
-| `openmachine delete <id>` | Stop VM (if running), cancel watchdog, and remove all disks, snapshots, and metadata. |
-| `openmachine forward <id> [local-addr]` | Forward local TCP (default `127.0.0.1:2222`) to guest `AF_VSOCK:2222` (SSH). |
-| `openmachine desktop <id> [local-addr]` | Forward local TCP (default `127.0.0.1:5900`) to guest `AF_VSOCK:5900` (WayVNC). |
-| `openmachine proxy <id> [--service ssh\|desktop] [--edge-url <url>] [--domain <domain>]` | Stdio-to-`AF_VSOCK` SSH `ProxyCommand` via local `hostd` UDS or remote `openmachine-edge` WebSocket. |
-| `openmachine ssh <id> [ssh-args...]` | Start/wake workspace (honoring local `.openmachine.yaml`), open ephemeral tunnel, and `exec ssh` as `dev@127.0.0.1`. |
-| `openmachine ssh-config [--domain <domain>] [--edge-url <url>] [--write]` | Print or idempotently install the managed `Host *.<domain>` block in `~/.ssh/config`. |
+| `list` / `finops` / `drain` | List workspaces; view USD savings & right-sizing advice; gracefully hibernate all live VMs. |
+| `start <id> [--config <path>] [--ephemeral]` | Boot or wake workspace (auto-loads `.openmachine.yaml`); `--ephemeral` auto-deletes on sleep. |
+| `status <id>` / `keep-alive <id>` | Inspect runtime state, telemetry, countdown, and FinOps stats; cancel idle countdown. |
+| `hibernate <id>` / `upgrade <id>` / `delete <id>` | Snapshot & stop; swap OS rootfs preserving `/home/dev`; destroy workspace. |
+| `config <id> [--file <path>]` | View or validate/persist a YAML or JSON policy file. |
+| `fork <src> <dst>` | Instant CoW clone (OS rootfs, `/home/dev`, and memory snapshot if present). |
+| `checkpoint <create\|list\|restore\|delete> <id> [name]` | Manage named Time-Machine CoW checkpoints (`-max-checkpoints` ring buffer). |
+| `secrets <id> --file <.env>` | Store secrets in host RAM and inject to guest `/run/openmachine/env` (wiped on snapshot). |
+| `upload <id> <file>` | Upload a file into `/home/dev/Downloads` over `AF_VSOCK:5000`. |
+| `archive <id>` / `unarchive <id>` | Offload or restore snapshots via cold storage (`-cold-store-dir` / `-cold-store-url`). |
+| `forward <id> [addr]` / `desktop <id> [addr]` | Forward local TCP to guest `AF_VSOCK:2222` (SSH) or `5900` (VNC). |
+| `proxy <id> [--service ssh\|desktop] [--edge-url <url>]` | Stdio-to-`AF_VSOCK` SSH `ProxyCommand` (local UDS or remote WebSocket). |
+| `ssh <id> [args...]` / `code <id>` / `ssh-config [--write]` | One-command SSH, VS Code Remote-SSH attach, and idempotent `~/.ssh/config` wildcard setup. |
 
-### CLI Environment Variables
-
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `OPENMACHINE_HOSTD_SOCK` | `<tmp>/openmachine-hostd.sock` | Unix domain socket path for `openmachine-hostd`. |
-| `OPENMACHINE_SSH_IDENTITY` | _(SSH default)_ | Private SSH key passed via `-i` by `openmachine ssh`. |
-| `OPENMACHINE_SSH_STRICT_HOST_KEY` | `accept-new` | Value passed to SSH `StrictHostKeyChecking`. |
-| `OPENMACHINE_EDGE_URL` | _(none)_ | Remote `openmachine-edge` base URL (`http://`, `https://`, `ws://`, `wss://`) for `openmachine proxy`. |
-| `OPENMACHINE_EDGE_TOKEN` | _(none)_ | Bearer token sent by `openmachine proxy` when connecting to `openmachine-edge`. |
+Key CLI env vars: `OPENMACHINE_HOSTD_SOCK`, `OPENMACHINE_SSH_IDENTITY`, `OPENMACHINE_SSH_STRICT_HOST_KEY` (default `accept-new`), `OPENMACHINE_EDGE_URL`, `OPENMACHINE_EDGE_TOKEN`.
 
 ---
 
 ## Configuration (`.openmachine.yaml`)
 
-Workspace IDs must match `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`. Omitted fields inherit defaults; explicit `timeout_minutes: 0`, `countdown_seconds: 0`, `keep_alive_ports: []`, or `auto_wake_on_http: false` override defaults.
-
 ```yaml
 version: "1"
-profile: wolfi-dev-base    # "wolfi-dev-base" or "wolfi-desktop-base"
-vcpu_count: 2              # 1..32
-mem_size_mib: 2048         # 256..65536
-home_size_mb: 4096         # 256..1048576 (initial /home/dev volume size)
-packages:
-  - go
-  - ripgrep
+profile: wolfi-desktop-base # "wolfi-dev-base" or "wolfi-desktop-base"
+vcpu_count: 2               # 1..32
+mem_size_mib: 2048          # 256..65536
+home_size_mb: 4096          # 256..1048576
+ephemeral: false
+packages: [go, ripgrep]
 
 idle_policy:
-  timeout_minutes: 15      # 0 disables automatic hibernation
-  countdown_seconds: 60    # 0 hibernates immediately once timeout elapses
-  keep_alive_ports:        # Listening TCP ports that block hibernation (1..65535)
-    - 3000
-    - 8080
-  keep_alive_processes:    # Running process names (/proc/*/comm) that block hibernation
-    - python3
+  timeout_minutes: 15       # 0 disables auto-hibernate
+  countdown_seconds: 60     # 0 hibernates immediately
+  keep_alive_ports: [3000, 8080]
+  keep_alive_processes: [python3]
   auto_wake_on_http: true
+
+schedule:
+  sleep_at: "19:00"
+  wake_at: "09:00"
+  timezone: "Asia/Kolkata"
+  weekends_off: true
 ```
 
 ---
@@ -213,139 +183,83 @@ idle_policy:
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `-data-dir` | `<tmp>/openmachine-data` | Base directory for CoW disks, snapshots, and `workspace.json` metadata. |
-| `-rootfs` | `image/out/dev-x86_64/rootfs.ext4` | Golden Wolfi ext4 rootfs image. |
-| `-kernel` | `image/out/vmlinux.bin` | Uncompressed Linux guest kernel for Firecracker. |
-| `-firecracker` | `bin/firecracker` | Path to Firecracker binary. |
-| `-admin-sock` | `<tmp>/openmachine-hostd.sock` | Control HTTP Unix domain socket path. |
-| `-admin-sock-mode` | `0600` | Octal permissions applied to `-admin-sock`. |
-| `-jailer` | _(disabled)_ | Optional path to Firecracker `jailer` binary. |
-| `-jailer-uid` | `0` | UID passed to Firecracker `jailer`. |
-| `-jailer-gid` | `0` | GID passed to Firecracker `jailer`. |
-| `-jailer-chroot-base` | `/srv/jailer` | Chroot base directory for Firecracker `jailer`. |
-| `-net-tap` | _(disabled)_ | Optional host TAP device attached as guest `eth0`. |
-| `-net-guest-ip` | _(none)_ | Guest IPv4 CIDR (e.g. `172.16.0.2/30`). |
-| `-net-gateway` | _(none)_ | Guest default gateway IPv4 (e.g. `172.16.0.1`). |
-| `-net-dns` | `1.1.1.1` | DNS server written to `/etc/resolv.conf` when networking is enabled. |
-| `-shutdown-mode` | `hibernate` | Action for live VMs on `SIGINT`/`SIGTERM`: `hibernate` or `stop`. |
+| `-data-dir` | `<tmp>/openmachine-data` | Workspace disks, snapshots, and `workspace.json` metadata root. |
+| `-rootfs` / `-kernel` / `-firecracker` | `image/out/...`, `bin/firecracker` | Golden Wolfi rootfs, guest kernel, Firecracker binary. |
+| `-admin-sock` / `-admin-sock-mode` | `<tmp>/openmachine-hostd.sock`, `0600` | Control UDS path and octal permissions. |
+| `-jailer`, `-jailer-uid`, `-jailer-gid`, `-jailer-chroot-base` | _(disabled)_, `0`, `0`, `/srv/jailer` | Optional Firecracker Jailer sandboxing. |
+| `-net-tap`, `-net-guest-ip`, `-net-gateway`, `-net-dns` | _(disabled)_, `1.1.1.1` | Optional host TAP device & guest `eth0` network config. |
+| `-shutdown-mode` | `hibernate` | `SIGINT`/`SIGTERM` action for live VMs (`hibernate` or `stop`). |
+| `-diff-snapshots` / `-golden-snapshot-dir` | `false`, _(none)_ | Differential snapshots; pre-warmed base snapshot pool. |
+| `-cold-store-dir` / `-cold-store-url` / `-cold-after` | _(disabled)_, `24h` | Warm-to-cold snapshot archive destination & threshold. |
+| `-max-checkpoints` | `5` | Named checkpoint ring-buffer retention limit. |
+| `-hourly-vcpu-rate` / `-hourly-gib-rate` | `0.035`, `0.004` | FinOps pricing rates for USD savings estimates. |
+| `-spot-metadata-url` | _(disabled)_ | Spot-termination webhook triggering hibernate drain on HTTP `200`. |
 
-Env: `OPENMACHINE_SSH_PUBKEY` (falls back to `~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`).
+Env: `OPENMACHINE_SSH_PUBKEY`.
 
 ### `openmachine-edge`
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `-listen` | `:8090` | HTTP/WebSocket listen address. |
-| `-admin-sock` | `<tmp>/openmachine-hostd.sock` | Unix domain socket path for `openmachine-hostd`. |
-| `-auth-token` | `$OPENMACHINE_EDGE_TOKEN` | Bearer token required on all non-`/healthz` endpoints. |
-| `-domain` | `openmachine.dev` | Base domain for `<workspace-id>.<domain>` subdomain routing. |
-| `-allowed-upstreams` | _(loopback only)_ | Comma-separated allowlist of upstream hosts or URL prefixes for `X-Upstream-URL`. |
-
-### `openmachine-agent` (Guest PID 1)
-
-| Kernel Cmdline / Env | Default | Description |
-| :--- | :--- | :--- |
-| `openmachine.profile=<profile>` / `OPENMACHINE_PROFILE` | `wolfi-dev-base` | Starts headless `labwc` + `wayvnc` on `:5900` for `wolfi-desktop-base`. |
-| `openmachine.pubkey=<base64>` | _(none)_ | Appended to `/home/dev/.ssh/authorized_keys`. |
-| `openmachine.packages=<base64-csv>` | _(none)_ | Installed in background via `apk add --no-cache` (strictly validated). |
-| `openmachine.net=<ip/cidr>,<gw>,<dns>` | _(none)_ | Configures `eth0`, default route, and `/etc/resolv.conf` when `eth0` exists. |
+| `-listen` / `-admin-sock` | `:8090`, `<tmp>/openmachine-hostd.sock` | Listen address and `hostd` UDS path. |
+| `-auth-token` | `$OPENMACHINE_EDGE_TOKEN` | Bearer token (also exchangeable via `POST /api/auth` for `HttpOnly` cookie). |
+| `-domain` | `openmachine.dev` | Base domain for `<id>.<domain>` and `<port>-<id>.<domain>` previews. |
+| `-allowed-upstreams` | _(loopback only)_ | Explicit SSRF allowlist for `X-Upstream-URL`. |
 
 ---
 
 ## Host Daemon HTTP API
 
-Served over `-admin-sock`. `start` and `config` accept JSON (`application/json`) or YAML (`application/x-yaml`, `text/yaml`).
-
-| Method | Path | Description | Status Codes |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/v1/workspaces` | List all persisted and active workspaces. | `200` |
-| `GET` | `/v1/workspaces/{id}` | Get state, `guest_cid`, `config`, `telemetry`, and idle countdown. | `200`, `400`, `404` |
-| `POST` | `/v1/workspaces/{id}/start` | Cold-boot or snapshot-wake workspace (optional policy override body). | `200`, `400`, `500` |
-| `POST` | `/v1/workspaces/{id}/hibernate` | Pause, snapshot memory/CPU + CoW disks, and stop Firecracker. | `200`, `400`, `404`, `409`, `500` |
-| `POST` | `/v1/workspaces/{id}/keep-alive` | Cancel active idle countdown and send `keep_alive_ack` to guest. | `200`, `400`, `404`, `409` |
-| `POST` | `/v1/workspaces/{id}/upgrade` | Swap OS `rootfs.ext4` from golden image while preserving `/home/dev`. | `200`, `400`, `404`, `500` |
-| `GET` | `/v1/workspaces/{id}/config` | Return active `WorkspaceConfig`. | `200`, `400`, `404` |
-| `PUT` | `/v1/workspaces/{id}/config` | Validate and persist a YAML/JSON `WorkspaceConfig`. | `200`, `400`, `500` |
-| `DELETE` | `/v1/workspaces/{id}` | Stop VM if running, cancel watchdog, and remove all workspace files. | `200`, `400`, `404`, `500` |
-| `POST` | `/v1/workspaces/{id}/forward` | Bind host TCP address (`{"local_addr":"...","service":"ssh"\|"desktop"}`) to guest `AF_VSOCK`. | `200`, `400`, `500` |
-| `GET` | `/v1/workspaces/{id}/tunnel?service=ssh\|desktop` | HTTP-hijacked raw bidirectional stream to guest `AF_VSOCK`. | `200`, `400`, `409` |
+Served over `-admin-sock`: `GET /v1/workspaces`, `GET /v1/finops`, `POST /v1/host/drain`, `GET /v1/workspaces/{id}`, `POST /v1/workspaces/{id}/{start,hibernate,keep-alive,upgrade,fork,archive,unarchive}`, `GET|PUT /v1/workspaces/{id}/config`, `DELETE /v1/workspaces/{id}`, `GET|POST /v1/workspaces/{id}/checkpoints`, `POST /v1/workspaces/{id}/checkpoints/{name}/restore`, `DELETE /v1/workspaces/{id}/checkpoints/{name}`, `PUT /v1/workspaces/{id}/secrets`, `GET|POST|DELETE /v1/workspaces/{id}/files`, `GET /v1/workspaces/{id}/files/download`, `POST /v1/workspaces/{id}/packages`, `POST /v1/workspaces/{id}/forward`, and `GET /v1/workspaces/{id}/tunnel?service=ssh|desktop`.
 
 ---
 
-## Remote SSH & WebSocket Tunneling
+## Web Desktop & Remote Access
 
-1. Start `openmachine-edge` behind a TLS reverse proxy with an authentication token:
+- **Open in Browser:** Visit `http://127.0.0.1:8090/` (or `/ui/`) for the embedded macOS-style desktop: live **RFB 3.8 VNC canvas** (`/v1/workspaces/{id}/ws?service=desktop`), **Simple Mode / Pro Mode**, glassmorphic modals, File Manager (browse, drag-and-drop upload, download, delete), live App Store (`apk add`/`del`), Time-Machine backups, `⌘K` Spotlight, swipeable Spaces, and FinOps savings panel.
+- **Zero-Config Remote SSH:**
 
-   ```bash
-   export OPENMACHINE_EDGE_TOKEN="$(openssl rand -hex 32)"
-   openmachine-edge -listen=127.0.0.1:8090 -admin-sock=/run/openmachine/hostd.sock -domain=openmachine.dev
-   ```
-
-2. Configure `~/.ssh/config` on your workstation and connect directly with `ssh`:
-
-   ```bash
-   openmachine ssh-config --domain openmachine.dev --edge-url https://edge.openmachine.dev --write
-   export OPENMACHINE_EDGE_TOKEN="<token>"
-   ssh demo.openmachine.dev
-   ```
-
-WebSocket tunneling is also available at `GET /v1/workspaces/{id}/ws?service=ssh|desktop` and `GET /ws?service=...` (with `X-Workspace-ID` or `<id>.<domain>` `Host` header).
+  ```bash
+  openmachine ssh-config --domain openmachine.dev --edge-url https://edge.openmachine.dev --write
+  export OPENMACHINE_EDGE_TOKEN="<token>"
+  ssh demo.openmachine.dev
+  ```
 
 ---
 
-## Security & Jailer
+## Security & Supply Chain
 
-See [docs/SECURITY.md](docs/SECURITY.md) for the full threat model, Jailer invocation flags, UDS permission guidance, edge bearer auth, SSRF protection defaults, and SSH/package hardening.
+- Threat model & hardening guide: [`docs/SECURITY.md`](docs/SECURITY.md)
+- Private vulnerability reporting: [`SECURITY.md`](SECURITY.md)
+- Zero external Go dependencies (`go.mod`), `govulncheck` in CI, SPDX SBOMs per Wolfi image, `SHA256SUMS.txt` on releases, DCO-2 + cryptographic commit signing, and Prow-style `/ok-to-test` isolation for external fork PRs.
 
 ---
 
-## Testing & KVM Smoke Test
+## Testing, Benchmarks & Releases
 
 ```bash
-make test
-# Or individually:
-cargo test
-go vet ./...
-go test -race -v ./...
-
-# Live Firecracker KVM end-to-end test (requires /dev/kvm, bin/firecracker, vmlinux.bin, rootfs.ext4):
-./deploy/smoke-test-kvm.sh
+make test                    # cargo test + go test -race ./...
+make bench                   # reproducible Go microbenchmarks
+gofmt -l cmd internal        # formatting check
+go vet ./...                 # static checks
+./deploy/smoke-test-kvm.sh   # live Firecracker KVM end-to-end test (requires /dev/kvm)
 ```
 
-`deploy/smoke-test-kvm.sh` verifies policy config, cold boot, `list`, SSH, `/home/dev` mount, passwordless `sudo`, `keep-alive`, graceful `hostd` restart recovery into `hibernated`, snapshot wake, OS `upgrade` preserving `/home/dev`, and `delete`.
+Systemd units live in [`deploy/systemd/`](deploy/systemd/). Tagging `v*` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to publish binaries, `dev` + `desktop` Wolfi rootfs images, SPDX SBOMs, and `SHA256SUMS.txt`.
 
 ---
 
-## Systemd Deployment & Releases
+## Community, Governance & Contributing
 
-```bash
-sudo install -m 0755 bin/openmachine bin/openmachine-hostd bin/openmachine-edge /usr/local/bin/
-sudo install -m 0644 deploy/systemd/openmachine-hostd.service deploy/systemd/openmachine-edge.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now openmachine-hostd openmachine-edge
-```
-
-Tagging `v*` triggers `.github/workflows/release.yml`, which runs tests, builds the binaries plus both `dev` and `desktop` Wolfi rootfs images with SPDX SBOMs, writes `SHA256SUMS.txt`, and publishes a GitHub Release.
-
----
-
-## Developer DX, FinOps & macOS-Style Web UI
-
-- **Developer DX (`openmachine-cli` / `hostd`):**
-  - `openmachine fork <src> <dst>` — instant CoW workspace fork (`rootfs.ext4`, `home.ext4`, and snapshot state).
-  - `openmachine checkpoint <create|list|restore|delete> <id> [name]` — named Time-Machine snapshots with ring-buffer pruning (`-max-checkpoints`).
-  - `openmachine secrets <id> --file .env` — RAM-only secret injection to `/run/openmachine/env` (never persisted to `workspace.json`, automatically cleared before snapshotting).
-  - `openmachine upload <id> <file>` — streams files into `/home/dev/Downloads` over `AF_VSOCK:5000`.
-  - `openmachine code <id>` — opens VS Code Remote-SSH directly (or prints the `vscode-remote://` URI).
-  - `openmachine start <id> --ephemeral` — auto-deletes disposable sandboxes on hibernate.
-  - Auto port previews in `openmachine-edge` via `<port>-<workspace-id>.<domain>` (e.g., `3000-demo.openmachine.dev`).
-- **Cloud Cost-Cutting (`internal/finops`, `internal/storage/archive.go`):**
-  - `openmachine finops` / `GET /v1/finops` — running vs hibernated hours, estimated USD saved (`-hourly-vcpu-rate`, `-hourly-gib-rate`), and telemetry-driven right-sizing recommendations.
-  - Office-hours `schedule:` block in `.openmachine.yaml` (`sleep_at`, `wake_at`, `timezone`, `weekends_off`).
-  - Optional Firecracker differential snapshots (`-diff-snapshots`), warm-to-cold snapshot archiving (`-cold-store-dir` / `-cold-store-url`, `-cold-after`, `openmachine archive|unarchive <id>`), pre-warmed base snapshot pool (`-golden-snapshot-dir`), and spot eviction drain (`-spot-metadata-url`, `openmachine drain`).
-- **Embedded macOS-Style Web UI (`internal/ui/`):**
-  - Served directly by `openmachine-edge` at `/` and `/ui/` with zero external dependencies.
-  - Features translucent dark/light glassmorphic chrome, swipeable Workspace Spaces, floating bottom Dock, `⌘K` Spotlight command palette, animated idle countdown ring, drag-and-drop File Bridge, Time-Machine checkpoint manager, zero-terminal App Store, live FinOps savings & right-sizing panel, and authenticated `/api/*` proxy.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — developer guide, DCO-2 + signed commits (`git commit -s -S`), Prow `/ok-to-test` workflow
+- [`CONTRIBUTORS.md`](CONTRIBUTORS.md) — contributor recognition & onboarding
+- [`MAINTAINERS.md`](MAINTAINERS.md) — current maintainers & responsibilities
+- [`GOVERNANCE.md`](GOVERNANCE.md) — CNCF Sandbox-aligned roles & decision making
+- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — community expectations & reporting
+- [`ROADMAP.md`](ROADMAP.md) — completed milestones & planned releases
+- [`ADOPTERS.md`](ADOPTERS.md) — adopters roster
+- [`SUPPORT.md`](SUPPORT.md) — support channels & diagnostics checklist
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) · [`docs/SECURITY.md`](docs/SECURITY.md)
 
 ---
 

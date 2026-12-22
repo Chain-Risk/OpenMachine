@@ -2,7 +2,7 @@ ARCH ?= $(shell uname -m)
 PROFILE ?= dev
 BIN_DIR ?= bin
 
-.PHONY: all build agent go-bins image test clean
+.PHONY: all build agent go-bins image test bench clean
 
 all: build
 
@@ -26,6 +26,9 @@ image: agent
 test:
 	cargo test
 	go test -race ./...
+
+bench:
+	go test -run='^$$' -bench=. -benchmem -benchtime=1s ./internal/config ./internal/finops ./internal/storage
 
 clean:
 	rm -rf $(BIN_DIR) image/out target
