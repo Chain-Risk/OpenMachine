@@ -463,38 +463,76 @@ async fn supervise_process(name: &'static str, bin: &'static str, args: &'static
 }
 
 async fn start_desktop_session() {
-    if !Path::new("/usr/bin/labwc").exists() {
-        return;
-    }
-    let _ = fs::create_dir_all("/tmp/xdg-runtime");
-    #[cfg(target_os = "linux")]
-    {
-        use nix::unistd::{chown, Gid, Uid};
-        let _ = chown(
-            "/tmp/xdg-runtime",
-            Some(Uid::from_raw(1000)),
-            Some(Gid::from_raw(1000)),
-        );
+    if Path::new("/usr/bin/labwc").exists() && Path::new("/usr/bin/wayvnc").exists() {
+        let _ = fs::create_dir_all("/tmp/xdg-runtime");
+        #[cfg(target_os = "linux")]
+        {
+            use nix::unistd::{chown, Gid, Uid};
+            let _ = chown(
+                "/tmp/xdg-runtime",
+                Some(Uid::from_raw(1000)),
+                Some(Gid::from_raw(1000)),
+            );
+        }
+
+        loop {
+            eprintln!("[desktop] starting headless labwc + wayvnc on :5900");
+            let _ = Command::new("su")
+                .args([
+                    "-s",
+                    "/bin/sh",
+                    "dev",
+                    "-c",
+                    "labwc -s 'wayvnc 127.0.0.1 5900'",
+                ])
+                .env("XDG_RUNTIME_DIR", "/tmp/xdg-runtime")
+                .env("WLR_BACKENDS", "headless")
+                .env("WLR_LIBINPUT_NO_DEVICES", "1")
+                .env("HOME", "/home/dev")
+                .env("USER", "dev")
+                .status()
+                .await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
     }
 
-    loop {
-        eprintln!("[desktop] starting headless labwc + wayvnc on :5900");
-        let _ = Command::new("su")
-            .args([
-                "-s",
-                "/bin/sh",
-                "dev",
-                "-c",
-                "labwc -s 'wayvnc 127.0.0.1 5900'",
-            ])
-            .env("XDG_RUNTIME_DIR", "/tmp/xdg-runtime")
-            .env("WLR_BACKENDS", "headless")
-            .env("WLR_LIBINPUT_NO_DEVICES", "1")
-            .env("HOME", "/home/dev")
-            .env("USER", "dev")
-            .status()
-            .await;
-        tokio::time::sleep(Duration::from_secs(2)).await;
+    if Path::new("/usr/bin/Xvfb").exists() && Path::new("/usr/bin/x11vnc").exists() {
+        tokio::spawn(supervise_process(
+            "Xvfb",
+            "/usr/bin/Xvfb",
+            &[":0", "-screen", "0", "1280x720x24", "-nolisten", "tcp"],
+        ));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if Path::new("/usr/bin/openbox").exists() {
+            tokio::spawn(async {
+                loop {
+                    let _ = Command::new("su")
+                        .args(["-s", "/bin/sh", "dev", "-c", "DISPLAY=:0 openbox"])
+                        .env("HOME", "/home/dev")
+                        .env("USER", "dev")
+                        .status()
+                        .await;
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+            });
+        }
+        loop {
+            eprintln!("[desktop] starting x11vnc on 127.0.0.1:5900");
+            let _ = Command::new("/usr/bin/x11vnc")
+                .args([
+                    "-display",
+                    ":0",
+                    "-localhost",
+                    "-rfbport",
+                    "5900",
+                    "-forever",
+                    "-shared",
+                    "-nopw",
+                ])
+                .status()
+                .await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
     }
 }
 
