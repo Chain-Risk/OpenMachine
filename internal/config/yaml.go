@@ -70,6 +70,14 @@ func ParseYAML(data []byte) (WorkspaceConfig, error) {
 				sectionIndent = indent
 				listKey = ""
 				listIndent = -1
+			case "schedule":
+				if cfg.Schedule == nil {
+					cfg.Schedule = &ScheduleConfig{}
+				}
+				section = "schedule"
+				sectionIndent = indent
+				listKey = ""
+				listIndent = -1
 			case "packages":
 				cfg.Packages = []string{}
 				listKey = "packages"
@@ -131,6 +139,12 @@ func assignField(cfg *WorkspaceConfig, fullKey, rawVal string, lineNum int) erro
 			return fmt.Errorf("line %d: %s: %w", lineNum, fullKey, err)
 		}
 		cfg.HomeSizeMB = int64(n)
+	case "ephemeral":
+		b, err := parseYAMLBool(rawVal)
+		if err != nil {
+			return fmt.Errorf("line %d: %s: %w", lineNum, fullKey, err)
+		}
+		cfg.Ephemeral = b
 	case "packages":
 		items, err := parseYAMLFlowList(rawVal)
 		if err != nil {
@@ -175,6 +189,42 @@ func assignField(cfg *WorkspaceConfig, fullKey, rawVal string, lineNum int) erro
 			return fmt.Errorf("line %d: %s: %w", lineNum, fullKey, err)
 		}
 		cfg.IdlePolicy.AutoWakeOnHTTP = b
+	case "schedule.sleep_at":
+		if cfg.Schedule == nil {
+			cfg.Schedule = &ScheduleConfig{}
+		}
+		s, err := parseYAMLScalarString(rawVal)
+		if err != nil {
+			return fmt.Errorf("line %d: %s: %w", lineNum, fullKey, err)
+		}
+		cfg.Schedule.SleepAt = s
+	case "schedule.wake_at":
+		if cfg.Schedule == nil {
+			cfg.Schedule = &ScheduleConfig{}
+		}
+		s, err := parseYAMLScalarString(rawVal)
+		if err != nil {
+			return fmt.Errorf("line %d: %s: %w", lineNum, fullKey, err)
+		}
+		cfg.Schedule.WakeAt = s
+	case "schedule.timezone":
+		if cfg.Schedule == nil {
+			cfg.Schedule = &ScheduleConfig{}
+		}
+		s, err := parseYAMLScalarString(rawVal)
+		if err != nil {
+			return fmt.Errorf("line %d: %s: %w", lineNum, fullKey, err)
+		}
+		cfg.Schedule.Timezone = s
+	case "schedule.weekends_off":
+		if cfg.Schedule == nil {
+			cfg.Schedule = &ScheduleConfig{}
+		}
+		b, err := parseYAMLBool(rawVal)
+		if err != nil {
+			return fmt.Errorf("line %d: %s: %w", lineNum, fullKey, err)
+		}
+		cfg.Schedule.WeekendsOff = b
 	default:
 		return fmt.Errorf("line %d: unknown field %q", lineNum, fullKey)
 	}

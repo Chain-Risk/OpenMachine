@@ -40,7 +40,7 @@ struct GuestTelemetry {
     idle_seconds: u64,
 }
 
-fn decode_base64_str(input: &str) -> Option<String> {
+fn decode_base64_bytes(input: &str) -> Option<Vec<u8>> {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = Vec::with_capacity(input.len() * 3 / 4);
     let mut buf: u32 = 0;
@@ -48,6 +48,9 @@ fn decode_base64_str(input: &str) -> Option<String> {
     for &b in input.trim().as_bytes() {
         if b == b'=' {
             break;
+        }
+        if b == b'\n' || b == b'\r' || b == b' ' {
+            continue;
         }
         let val = TABLE.iter().position(|&c| c == b)? as u32;
         buf = (buf << 6) | val;
@@ -57,7 +60,22 @@ fn decode_base64_str(input: &str) -> Option<String> {
             out.push(((buf >> bits) & 0xff) as u8);
         }
     }
-    String::from_utf8(out).ok()
+    Some(out)
+}
+
+fn decode_base64_str(input: &str) -> Option<String> {
+    String::from_utf8(decode_base64_bytes(input)?).ok()
+}
+
+fn is_valid_env_key(key: &str) -> bool {
+    let mut chars = key.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 fn parse_cmdline_value(cmdline: &str, key: &str) -> Option<String> {
@@ -316,6 +334,10 @@ fn bootstrap_guest_os() {
             Some(Gid::from_raw(0)),
         );
         let _ = fs::set_permissions("/usr/bin/sudo", fs::Permissions::from_mode(0o4755));
+        if Path::new("/etc/sudo.conf").exists() {
+            let _ = chown("/etc/sudo.conf", Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
+            let _ = fs::set_permissions("/etc/sudo.conf", fs::Permissions::from_mode(0o644));
+        }
         for host_key in ["/etc/ssh/ssh_host_ed25519_key", "/etc/ssh/ssh_host_rsa_key"] {
             if Path::new(host_key).exists() {
                 let _ = chown(host_key, Some(Uid::from_raw(0)), Some(Gid::from_raw(0)));
@@ -651,6 +673,109 @@ where
                     payload: Some(payload),
                 }
             }
+            "sync" => {
+                #[cfg(target_os = "linux")]
+                nix::unistd::sync();
+                let mut payload = HashMap::new();
+                payload.insert("synced".into(), "true".into());
+                ControlMessage {
+                    msg_type: "sync".into(),
+                    timestamp: Utc::now(),
+                    telemetry: None,
+                    payload: Some(payload),
+                }
+            }
+            "inject_secrets" => {
+                let mut count = 0usize;
+                let secret_dir = Path::new("/run/openmachine");
+                let env_path = secret_dir.join("env");
+                if fs::create_dir_all(secret_dir).is_ok() {
+                    let mut body = String::new();
+                    if let Some(map) = msg.payload.as_ref() {
+                        let mut keys: Vec<&String> = map.keys().collect();
+                        keys.sort();
+                        for k in keys {
+                            if is_valid_env_key(k) {
+                                let v = map[k].replace(['\n', '\r'], "");
+                                body.push_str(k);
+                                body.push('=');
+                                body.push_str(&v);
+                                body.push('\n');
+                                count += 1;
+                            }
+                        }
+                    }
+                    if fs::write(&env_path, body).is_ok() {
+                        #[cfg(target_os = "linux")]
+                        {
+                            use nix::unistd::{chown, Gid, Uid};
+                            use std::os::unix::fs::PermissionsExt;
+                            let _ = fs::set_permissions(&env_path, fs::Permissions::from_mode(0o600));
+                            let _ = chown(&env_path, Some(Uid::from_raw(1000)), Some(Gid::from_raw(1000)));
+                        }
+                    }
+                }
+                let mut payload = HashMap::new();
+                payload.insert("injected".into(), count.to_string());
+                ControlMessage {
+                    msg_type: "inject_secrets".into(),
+                    timestamp: Utc::now(),
+                    telemetry: None,
+                    payload: Some(payload),
+                }
+            }
+            "clear_secrets" => {
+                let _ = fs::remove_file("/run/openmachine/env");
+                let mut payload = HashMap::new();
+                payload.insert("cleared".into(), "true".into());
+                ControlMessage {
+                    msg_type: "clear_secrets".into(),
+                    timestamp: Utc::now(),
+                    telemetry: None,
+                    payload: Some(payload),
+                }
+            }
+            "upload_file" => {
+                let mut payload = HashMap::new();
+                let filename = msg
+                    .payload
+                    .as_ref()
+                    .and_then(|p| p.get("filename"))
+                    .map(|s| Path::new(s).file_name().and_then(|n| n.to_str()).unwrap_or(""))
+                    .unwrap_or("");
+                let content_b64 = msg
+                    .payload
+                    .as_ref()
+                    .and_then(|p| p.get("content_b64"))
+                    .map(String::as_str)
+                    .unwrap_or("");
+                if !filename.is_empty() && !filename.contains("..") {
+                    if let Some(bytes) = decode_base64_bytes(content_b64) {
+                        let dl_dir = Path::new("/home/dev/Downloads");
+                        let _ = fs::create_dir_all(dl_dir);
+                        let dest = dl_dir.join(filename);
+                        if fs::write(&dest, &bytes).is_ok() {
+                            #[cfg(target_os = "linux")]
+                            {
+                                use nix::unistd::{chown, Gid, Uid};
+                                let _ = chown(dl_dir, Some(Uid::from_raw(1000)), Some(Gid::from_raw(1000)));
+                                let _ = chown(&dest, Some(Uid::from_raw(1000)), Some(Gid::from_raw(1000)));
+                            }
+                            payload.insert("saved".into(), dest.to_string_lossy().into_owned());
+                            payload.insert("bytes".into(), bytes.len().to_string());
+                        }
+                    }
+                }
+                if !payload.contains_key("saved") {
+                    payload.insert("error".into(), "invalid filename or base64 content".into());
+                }
+                ControlMessage {
+                    msg_type: "upload_file".into(),
+                    timestamp: Utc::now(),
+                    telemetry: None,
+                    payload: Some(payload),
+                }
+            }
             _ => continue,
         };
 
@@ -859,6 +984,43 @@ mod tests {
             Some("true")
         );
         assert!(ka_resp.telemetry.unwrap().idle_seconds <= 2);
+
+        drop(lines);
+        drop(cw);
+        handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_control_stream_sync_secrets_and_upload() {
+        assert!(is_valid_env_key("API_KEY_1"));
+        assert!(!is_valid_env_key("1BAD"));
+        assert!(!is_valid_env_key("BAD=KEY"));
+
+        let (client, server) = tokio::io::duplex(4096);
+        let (sr, sw) = tokio::io::split(server);
+        let handle = tokio::spawn(handle_control_stream(sr, sw));
+
+        let (cr, mut cw) = tokio::io::split(client);
+        let mut lines = BufReader::new(cr).lines();
+        let _ = lines.next_line().await.unwrap().unwrap(); // heartbeat
+
+        let req = ControlMessage {
+            msg_type: "sync".into(),
+            timestamp: Utc::now(),
+            telemetry: None,
+            payload: None,
+        };
+        let mut raw = serde_json::to_string(&req).unwrap();
+        raw.push('\n');
+        cw.write_all(raw.as_bytes()).await.unwrap();
+
+        let line = lines.next_line().await.unwrap().unwrap();
+        let resp: ControlMessage = serde_json::from_str(&line).unwrap();
+        assert_eq!(resp.msg_type, "sync");
+        assert_eq!(
+            resp.payload.unwrap().get("synced").map(String::as_str),
+            Some("true")
+        );
 
         drop(lines);
         drop(cw);

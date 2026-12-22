@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/openmachine-dev/openmachine/internal/config"
+	"github.com/openmachine-dev/openmachine/internal/finops"
 )
 
 const metadataFilename = "workspace.json"
@@ -30,12 +31,14 @@ type WorkspaceDisks struct {
 }
 
 // WorkspaceMetadata is persisted at <baseDir>/workspaces/<id>/workspace.json
-// so openmachine-hostd recovers workspace configs, CIDs, and states across restarts.
+// so openmachine-hostd recovers workspace configs, CIDs, usage metrics, and states across restarts.
 type WorkspaceMetadata struct {
 	ID        string                 `json:"id"`
 	State     string                 `json:"state"`
 	GuestCID  uint32                 `json:"guest_cid"`
+	Archived  bool                   `json:"archived,omitempty"`
 	Config    config.WorkspaceConfig `json:"config"`
+	Usage     finops.UsageStats      `json:"usage"`
 	UpdatedAt time.Time              `json:"updated_at"`
 }
 

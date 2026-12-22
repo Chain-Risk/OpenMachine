@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const (
@@ -21,13 +22,23 @@ const (
 var validPackageName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+-]*$`)
 
 type WorkspaceConfig struct {
-	Version    string     `yaml:"version" json:"version"`
-	Profile    string     `yaml:"profile" json:"profile"` // "wolfi-dev-base" or "wolfi-desktop-base"
-	VCPUCount  int        `yaml:"vcpu_count" json:"vcpu_count"`
-	MemSizeMiB int        `yaml:"mem_size_mib" json:"mem_size_mib"`
-	HomeSizeMB int64      `yaml:"home_size_mb" json:"home_size_mb"`
-	Packages   []string   `yaml:"packages" json:"packages"`
-	IdlePolicy IdlePolicy `yaml:"idle_policy" json:"idle_policy"`
+	Version    string          `yaml:"version" json:"version"`
+	Profile    string          `yaml:"profile" json:"profile"` // "wolfi-dev-base" or "wolfi-desktop-base"
+	VCPUCount  int             `yaml:"vcpu_count" json:"vcpu_count"`
+	MemSizeMiB int             `yaml:"mem_size_mib" json:"mem_size_mib"`
+	HomeSizeMB int64           `yaml:"home_size_mb" json:"home_size_mb"`
+	Ephemeral  bool            `yaml:"ephemeral" json:"ephemeral,omitempty"`
+	Packages   []string        `yaml:"packages" json:"packages"`
+	IdlePolicy IdlePolicy      `yaml:"idle_policy" json:"idle_policy"`
+	Schedule   *ScheduleConfig `yaml:"schedule" json:"schedule,omitempty"`
+}
+
+// ScheduleConfig defines office-hours automatic hibernation and pre-warming windows.
+type ScheduleConfig struct {
+	SleepAt     string `yaml:"sleep_at" json:"sleep_at,omitempty"`   // "HH:MM" 24-hour clock
+	WakeAt      string `yaml:"wake_at" json:"wake_at,omitempty"`     // "HH:MM" 24-hour clock
+	Timezone    string `yaml:"timezone" json:"timezone,omitempty"`   // IANA timezone, e.g. "Asia/Kolkata"
+	WeekendsOff bool   `yaml:"weekends_off" json:"weekends_off"`     // Hibernate all day Saturday/Sunday
 }
 
 type IdlePolicy struct {
@@ -73,7 +84,17 @@ func (c *WorkspaceConfig) ApplyDefaults() {
 	}
 }
 
-// Validate checks that a WorkspaceConfig contains supported versions, profiles, sizing, and package names.
+func validateHHMM(field, val string) error {
+	if val == "" {
+		return nil
+	}
+	if _, err := time.Parse("15:04", val); err != nil {
+		return fmt.Errorf("%s must be in HH:MM 24-hour format (got %q)", field, val)
+	}
+	return nil
+}
+
+// Validate checks that a WorkspaceConfig contains supported versions, profiles, sizing, schedule, and package names.
 func (c WorkspaceConfig) Validate() error {
 	if c.Version == "" {
 		return fmt.Errorf("config version must not be empty")
@@ -118,6 +139,19 @@ func (c WorkspaceConfig) Validate() error {
 	for _, proc := range c.IdlePolicy.KeepAliveProcesses {
 		if strings.TrimSpace(proc) == "" {
 			return fmt.Errorf("idle_policy.keep_alive_processes must not contain empty names")
+		}
+	}
+	if c.Schedule != nil {
+		if err := validateHHMM("schedule.sleep_at", c.Schedule.SleepAt); err != nil {
+			return err
+		}
+		if err := validateHHMM("schedule.wake_at", c.Schedule.WakeAt); err != nil {
+			return err
+		}
+		if c.Schedule.Timezone != "" {
+			if _, err := time.LoadLocation(c.Schedule.Timezone); err != nil {
+				return fmt.Errorf("schedule.timezone %q is invalid: %w", c.Schedule.Timezone, err)
+			}
 		}
 	}
 	return nil

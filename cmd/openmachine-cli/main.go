@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -111,6 +112,26 @@ func loadConfigBody(explicitPath string, autoDiscover bool) ([]byte, string, err
 	return encoded, "application/json", err
 }
 
+func parseDotEnv(data []byte) map[string]string {
+	out := make(map[string]string)
+	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		key, val, ok := strings.Cut(trimmed, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(strings.TrimPrefix(key, "export "))
+		val = strings.Trim(strings.TrimSpace(val), `"'`)
+		if key != "" {
+			out[key] = val
+		}
+	}
+	return out
+}
+
 func parseFlagValue(args []string, flagName string) (val string, rest []string, err error) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -148,10 +169,19 @@ func hasBoolFlag(args []string, flagName string) (bool, []string) {
 	return found, rest
 }
 
-func postStartWorkspace(client *http.Client, id string, configPath string) (*http.Response, error) {
+func postStartWorkspace(client *http.Client, id string, configPath string, ephemeral bool) (*http.Response, error) {
 	body, contentType, err := loadConfigBody(configPath, true)
 	if err != nil {
 		return nil, err
+	}
+	if ephemeral {
+		cfg := config.DefaultWorkspaceConfig()
+		if len(body) > 0 {
+			_ = json.Unmarshal(body, &cfg)
+		}
+		cfg.Ephemeral = true
+		body, _ = json.Marshal(cfg)
+		contentType = "application/json"
 	}
 	if len(body) == 0 {
 		return client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/start", id), "application/json", nil)
@@ -169,7 +199,7 @@ func (b *bufConn) Read(p []byte) (int, error) {
 }
 
 func runProxyLocal(sock string, client *http.Client, id, service string, stdin io.Reader, stdout io.Writer) error {
-	resp, err := postStartWorkspace(client, id, "")
+	resp, err := postStartWorkspace(client, id, "", false)
 	if err != nil {
 		return fmt.Errorf("start workspace: %w", err)
 	}
@@ -306,7 +336,7 @@ func updateSSHConfigContent(existing, block string) string {
 }
 
 func runSSH(client *http.Client, id string, extraArgs []string) error {
-	resp, err := postStartWorkspace(client, id, "")
+	resp, err := postStartWorkspace(client, id, "", false)
 	if err != nil {
 		return fmt.Errorf("start workspace: %w", err)
 	}
@@ -363,7 +393,20 @@ func runSSH(client *http.Client, id string, extraArgs []string) error {
 }
 
 func usage() {
-	fmt.Fprintf(os.Stderr, "usage: openmachine <list|start|hibernate|keep-alive|status|config|upgrade|delete|forward|desktop|proxy|ssh|ssh-config> [workspace-id] [args...]\n")
+	fmt.Fprintf(os.Stderr, "usage: openmachine <list|finops|drain|start|hibernate|keep-alive|status|config|upgrade|fork|checkpoint|secrets|upload|archive|unarchive|delete|forward|desktop|proxy|ssh|ssh-config|code> [args...]\n")
+}
+
+func printRespAndExit(resp *http.Response, err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	fmt.Println(string(body))
+	if resp.StatusCode >= 400 {
+		os.Exit(1)
+	}
 }
 
 func main() {
@@ -375,22 +418,20 @@ func main() {
 	sock := hostdSocketPath()
 	client := newUnixClient(sock)
 
-	if action == "list" {
+	switch action {
+	case "list":
 		resp, err := client.Get("http://localhost/v1/workspaces")
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-			os.Exit(1)
-		}
-		defer resp.Body.Close()
-		body, _ := io.ReadAll(resp.Body)
-		fmt.Println(string(body))
-		if resp.StatusCode >= 400 {
-			os.Exit(1)
-		}
+		printRespAndExit(resp, err)
 		return
-	}
-
-	if action == "ssh-config" {
+	case "finops":
+		resp, err := client.Get("http://localhost/v1/finops")
+		printRespAndExit(resp, err)
+		return
+	case "drain":
+		resp, err := client.Post("http://localhost/v1/host/drain", "application/json", nil)
+		printRespAndExit(resp, err)
+		return
+	case "ssh-config":
 		domain, rest, err := parseFlagValue(os.Args[2:], "--domain")
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -413,10 +454,7 @@ func main() {
 			os.Exit(1)
 		}
 		sshDir := filepath.Join(home, ".ssh")
-		if err := os.MkdirAll(sshDir, 0o700); err != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", err)
-			os.Exit(1)
-		}
+		_ = os.MkdirAll(sshDir, 0o700)
 		cfgPath := filepath.Join(sshDir, "config")
 		existingBytes, _ := os.ReadFile(cfgPath)
 		updated := updateSSHConfigContent(string(existingBytes), block)
@@ -426,6 +464,36 @@ func main() {
 		}
 		fmt.Printf("updated %s\n", cfgPath)
 		return
+	case "checkpoint":
+		if len(os.Args) < 4 {
+			fmt.Fprintf(os.Stderr, "usage: openmachine checkpoint <create|list|restore|delete> <workspace-id> [name]\n")
+			os.Exit(1)
+		}
+		sub, wsID := os.Args[2], os.Args[3]
+		var name string
+		if len(os.Args) >= 5 {
+			name = os.Args[4]
+		}
+		switch sub {
+		case "list":
+			resp, err := client.Get(fmt.Sprintf("http://localhost/v1/workspaces/%s/checkpoints", wsID))
+			printRespAndExit(resp, err)
+		case "create":
+			body, _ := json.Marshal(map[string]string{"name": name})
+			resp, err := client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/checkpoints", wsID), "application/json", bytes.NewReader(body))
+			printRespAndExit(resp, err)
+		case "restore":
+			resp, err := client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/checkpoints/%s/restore", wsID, name), "application/json", nil)
+			printRespAndExit(resp, err)
+		case "delete":
+			req, _ := http.NewRequest(http.MethodDelete, fmt.Sprintf("http://localhost/v1/workspaces/%s/checkpoints/%s", wsID, name), nil)
+			resp, err := client.Do(req)
+			printRespAndExit(resp, err)
+		default:
+			fmt.Fprintf(os.Stderr, "unknown checkpoint subcommand: %s\n", sub)
+			os.Exit(1)
+		}
+		return
 	}
 
 	if len(os.Args) < 3 {
@@ -434,15 +502,32 @@ func main() {
 	}
 	id := os.Args[2]
 
-	if action == "ssh" {
+	switch action {
+	case "ssh":
 		if err := runSSH(client, id, os.Args[3:]); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
 		}
 		return
-	}
-
-	if action == "proxy" {
+	case "code":
+		domain, _, _ := parseFlagValue(os.Args[3:], "--domain")
+		if domain == "" {
+			domain = "openmachine.dev"
+		}
+		uri := fmt.Sprintf("vscode-remote://ssh-remote+%s.%s/home/dev", id, domain)
+		if codeBin, err := exec.LookPath("code"); err == nil {
+			cmd := exec.Command(codeBin, "--folder-uri", uri)
+			cmd.Stdout = os.Stdout
+			cmd.Stderr = os.Stderr
+			if err := cmd.Run(); err != nil {
+				fmt.Fprintf(os.Stderr, "error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+		}
+		fmt.Println(uri)
+		return
+	case "proxy":
 		service, rest, err := parseFlagValue(os.Args[3:], "--service")
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -478,26 +563,70 @@ func main() {
 			os.Exit(1)
 		}
 		return
-	}
-
-	var (
-		resp *http.Response
-		err  error
-	)
-	switch action {
 	case "start":
-		cfgPath, _, parseErr := parseFlagValue(os.Args[3:], "--config")
+		cfgPath, rest, parseErr := parseFlagValue(os.Args[3:], "--config")
 		if parseErr != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", parseErr)
 			os.Exit(1)
 		}
-		resp, err = postStartWorkspace(client, id, cfgPath)
+		ephemeral, _ := hasBoolFlag(rest, "--ephemeral")
+		resp, err := postStartWorkspace(client, id, cfgPath, ephemeral)
+		printRespAndExit(resp, err)
+	case "fork":
+		if len(os.Args) < 4 {
+			fmt.Fprintf(os.Stderr, "usage: openmachine fork <src-id> <dst-id>\n")
+			os.Exit(1)
+		}
+		body, _ := json.Marshal(map[string]string{"new_id": os.Args[3]})
+		resp, err := client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/fork", id), "application/json", bytes.NewReader(body))
+		printRespAndExit(resp, err)
+	case "secrets":
+		filePath, _, parseErr := parseFlagValue(os.Args[3:], "--file")
+		if parseErr != nil || filePath == "" {
+			fmt.Fprintf(os.Stderr, "usage: openmachine secrets <workspace-id> --file <dotenv-path>\n")
+			os.Exit(1)
+		}
+		raw, err := os.ReadFile(filePath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		body, _ := json.Marshal(parseDotEnv(raw))
+		req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("http://localhost/v1/workspaces/%s/secrets", id), bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		printRespAndExit(resp, err)
+	case "upload":
+		if len(os.Args) < 4 {
+			fmt.Fprintf(os.Stderr, "usage: openmachine upload <workspace-id> <file-path>\n")
+			os.Exit(1)
+		}
+		raw, err := os.ReadFile(os.Args[3])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		body, _ := json.Marshal(map[string]string{
+			"filename":    filepath.Base(os.Args[3]),
+			"content_b64": base64.StdEncoding.EncodeToString(raw),
+		})
+		resp, err := client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/files", id), "application/json", bytes.NewReader(body))
+		printRespAndExit(resp, err)
 	case "status":
-		resp, err = client.Get(fmt.Sprintf("http://localhost/v1/workspaces/%s", id))
+		resp, err := client.Get(fmt.Sprintf("http://localhost/v1/workspaces/%s", id))
+		printRespAndExit(resp, err)
 	case "keep-alive":
-		resp, err = client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/keep-alive", id), "application/json", nil)
+		resp, err := client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/keep-alive", id), "application/json", nil)
+		printRespAndExit(resp, err)
 	case "upgrade":
-		resp, err = client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/upgrade", id), "application/json", nil)
+		resp, err := client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/upgrade", id), "application/json", nil)
+		printRespAndExit(resp, err)
+	case "archive":
+		resp, err := client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/archive", id), "application/json", nil)
+		printRespAndExit(resp, err)
+	case "unarchive":
+		resp, err := client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/unarchive", id), "application/json", nil)
+		printRespAndExit(resp, err)
 	case "config":
 		filePath, _, parseErr := parseFlagValue(os.Args[3:], "--file")
 		if parseErr != nil {
@@ -505,53 +634,41 @@ func main() {
 			os.Exit(1)
 		}
 		if filePath == "" {
-			resp, err = client.Get(fmt.Sprintf("http://localhost/v1/workspaces/%s/config", id))
+			resp, err := client.Get(fmt.Sprintf("http://localhost/v1/workspaces/%s/config", id))
+			printRespAndExit(resp, err)
 		} else {
 			body, contentType, loadErr := loadConfigBody(filePath, false)
 			if loadErr != nil {
 				fmt.Fprintf(os.Stderr, "error: %v\n", loadErr)
 				os.Exit(1)
 			}
-			req, reqErr := http.NewRequest(http.MethodPut, fmt.Sprintf("http://localhost/v1/workspaces/%s/config", id), bytes.NewReader(body))
-			if reqErr != nil {
-				err = reqErr
-			} else {
-				req.Header.Set("Content-Type", contentType)
-				resp, err = client.Do(req)
-			}
+			req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("http://localhost/v1/workspaces/%s/config", id), bytes.NewReader(body))
+			req.Header.Set("Content-Type", contentType)
+			resp, err := client.Do(req)
+			printRespAndExit(resp, err)
 		}
 	case "delete":
-		req, reqErr := http.NewRequest(http.MethodDelete, fmt.Sprintf("http://localhost/v1/workspaces/%s", id), nil)
-		if reqErr != nil {
-			err = reqErr
-		} else {
-			resp, err = client.Do(req)
-		}
+		req, _ := http.NewRequest(http.MethodDelete, fmt.Sprintf("http://localhost/v1/workspaces/%s", id), nil)
+		resp, err := client.Do(req)
+		printRespAndExit(resp, err)
 	case "forward":
 		localAddr := "127.0.0.1:2222"
 		if len(os.Args) >= 4 {
 			localAddr = os.Args[3]
 		}
 		payload := fmt.Sprintf(`{"local_addr":%q,"service":"ssh"}`, localAddr)
-		resp, err = client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/forward", id), "application/json", bytes.NewBufferString(payload))
+		resp, err := client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/forward", id), "application/json", bytes.NewBufferString(payload))
+		printRespAndExit(resp, err)
 	case "desktop":
 		localAddr := "127.0.0.1:5900"
 		if len(os.Args) >= 4 {
 			localAddr = os.Args[3]
 		}
 		payload := fmt.Sprintf(`{"local_addr":%q,"service":"desktop"}`, localAddr)
-		resp, err = client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/forward", id), "application/json", bytes.NewBufferString(payload))
+		resp, err := client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/forward", id), "application/json", bytes.NewBufferString(payload))
+		printRespAndExit(resp, err)
 	default:
-		resp, err = client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/%s", id, action), "application/json", nil)
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	fmt.Println(string(body))
-	if resp.StatusCode >= 400 {
-		os.Exit(1)
+		resp, err := client.Post(fmt.Sprintf("http://localhost/v1/workspaces/%s/%s", id, action), "application/json", nil)
+		printRespAndExit(resp, err)
 	}
 }

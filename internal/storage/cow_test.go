@@ -137,3 +137,78 @@ func TestUpgradeRootFSPreservesHomeAndClearsSnapshot(t *testing.T) {
 		t.Fatal("expected old snapshot to be cleared after rootfs upgrade")
 	}
 }
+
+func TestForkCheckpointsAndColdArchive(t *testing.T) {
+	dir := t.TempDir()
+	golden := filepath.Join(dir, "golden.ext4")
+	if err := os.WriteFile(golden, []byte("golden"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := NewManager(dir, golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srcDisks, _ := mgr.WorkspaceDisks("src")
+	if err := os.MkdirAll(srcDisks.SnapshotDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(srcDisks.RootFSPath, []byte("root-v1"), 0o644)
+	_ = os.WriteFile(srcDisks.HomeVolPath, []byte("home-v1"), 0o644)
+	_ = os.WriteFile(filepath.Join(srcDisks.SnapshotDir, "vmstate.bin"), []byte("vmstate-1"), 0o644)
+	_ = os.WriteFile(filepath.Join(srcDisks.SnapshotDir, "mem.bin"), []byte("mem-1"), 0o644)
+
+	// Fork into dst.
+	dstDisks, err := mgr.Fork("src", "dst")
+	if err != nil {
+		t.Fatalf("Fork failed: %v", err)
+	}
+	if got, _ := os.ReadFile(dstDisks.HomeVolPath); string(got) != "home-v1" {
+		t.Fatalf("forked home = %q, want home-v1", got)
+	}
+	if !mgr.HasSnapshot(dstDisks) {
+		t.Fatal("expected forked workspace to include memory snapshot")
+	}
+
+	// Create checkpoints with ring-buffer limit 2.
+	if _, err := mgr.CreateCheckpoint("src", "cp-1", 2); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(15 * time.Millisecond)
+	if _, err := mgr.CreateCheckpoint("src", "cp-2", 2); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(15 * time.Millisecond)
+	if _, err := mgr.CreateCheckpoint("src", "cp-3", 2); err != nil {
+		t.Fatal(err)
+	}
+	cps, err := mgr.ListCheckpoints("src")
+	if err != nil || len(cps) != 2 {
+		t.Fatalf("expected 2 pruned checkpoints, got %d (%v)", len(cps), err)
+	}
+
+	// Mutate src home and restore cp-3.
+	_ = os.WriteFile(srcDisks.HomeVolPath, []byte("home-mutated"), 0o644)
+	hasMem, err := mgr.RestoreCheckpoint("src", "cp-3")
+	if err != nil || !hasMem {
+		t.Fatalf("RestoreCheckpoint = (%v, %v), want (true, nil)", hasMem, err)
+	}
+	if got, _ := os.ReadFile(srcDisks.HomeVolPath); string(got) != "home-v1" {
+		t.Fatalf("restored home = %q, want home-v1", got)
+	}
+
+	// Archive and restore from local cold store.
+	cold := ColdStore{Dir: filepath.Join(dir, "cold")}
+	if _, err := mgr.ArchiveWorkspace("src", cold); err != nil {
+		t.Fatalf("ArchiveWorkspace failed: %v", err)
+	}
+	if mgr.HasSnapshot(srcDisks) {
+		t.Fatal("expected local snapshot removed after archive")
+	}
+	if err := mgr.RestoreArchive("src", cold); err != nil {
+		t.Fatalf("RestoreArchive failed: %v", err)
+	}
+	if !mgr.HasSnapshot(srcDisks) {
+		t.Fatal("expected local snapshot restored from archive")
+	}
+}

@@ -309,3 +309,48 @@ func TestLoadPersistedStateSetConfigListAndDelete(t *testing.T) {
 		t.Fatalf("expected ErrWorkspaceNotFound, got %v", err)
 	}
 }
+
+func TestScheduleSecretsAndFinOpsSummary(t *testing.T) {
+	sched := &config.ScheduleConfig{
+		SleepAt:     "19:00",
+		WakeAt:      "09:00",
+		Timezone:    "Asia/Kolkata",
+		WeekendsOff: true,
+	}
+	loc, _ := time.LoadLocation("Asia/Kolkata")
+	if !shouldScheduleSleep(sched, time.Date(2026, 12, 22, 21, 0, 0, 0, loc)) {
+		t.Fatal("expected 21:00 IST weekday to trigger sleep")
+	}
+	if shouldScheduleSleep(sched, time.Date(2026, 12, 22, 11, 0, 0, 0, loc)) {
+		t.Fatal("expected 11:00 IST weekday to stay awake")
+	}
+	if !shouldScheduleSleep(sched, time.Date(2026, 12, 26, 11, 0, 0, 0, loc)) {
+		t.Fatal("expected Saturday to trigger weekends_off sleep")
+	}
+
+	dir := t.TempDir()
+	store, err := storage.NewManager(dir, filepath.Join(dir, "golden.ext4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager("mock-fc", "mock-vmlinux", store)
+	base := time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
+	mgr.nowFn = func() time.Time { return base }
+
+	if _, err := mgr.SetConfig("ws-sec", config.DefaultWorkspaceConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.SetSecrets("ws-sec", map[string]string{"DB_PASSWORD": "super-secret-value"}); err != nil {
+		t.Fatal(err)
+	}
+	rawMeta, _ := os.ReadFile(filepath.Join(dir, "workspaces", "ws-sec", "workspace.json"))
+	if strings.Contains(string(rawMeta), "super-secret-value") {
+		t.Fatal("secret leaked into persisted workspace.json!")
+	}
+
+	mgr.nowFn = func() time.Time { return base.Add(2 * time.Hour) }
+	sum := mgr.FinOpsSummary()
+	if sum.WorkspaceCount != 1 {
+		t.Fatalf("expected 1 workspace in FinOps summary, got %+v", sum)
+	}
+}

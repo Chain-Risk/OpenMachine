@@ -158,3 +158,23 @@ func TestFindConfigFileAndLoadFile(t *testing.T) {
 		t.Fatalf("timeout_minutes = %d, want 7", cfg.IdlePolicy.TimeoutMinutes)
 	}
 }
+
+func TestParseYAMLScheduleAndEphemeral(t *testing.T) {
+	cfg, err := ParseYAML([]byte(`
+ephemeral: true
+schedule:
+  sleep_at: "19:00"
+  wake_at: "09:00"
+  timezone: "Asia/Kolkata"
+  weekends_off: true
+`))
+	if err != nil {
+		t.Fatalf("ParseYAML failed: %v", err)
+	}
+	if !cfg.Ephemeral || cfg.Schedule == nil || cfg.Schedule.SleepAt != "19:00" || cfg.Schedule.WakeAt != "09:00" || cfg.Schedule.Timezone != "Asia/Kolkata" || !cfg.Schedule.WeekendsOff {
+		t.Fatalf("unexpected schedule/ephemeral config: %+v", cfg)
+	}
+	if _, err := ParseYAML([]byte("schedule:\n  sleep_at: \"25:99\"\n")); err == nil {
+		t.Fatal("expected invalid sleep_at to fail")
+	}
+}

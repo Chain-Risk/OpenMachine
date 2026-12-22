@@ -329,6 +329,26 @@ Tagging `v*` triggers `.github/workflows/release.yml`, which runs tests, builds 
 
 ---
 
+## Developer DX, FinOps & macOS-Style Web UI
+
+- **Developer DX (`openmachine-cli` / `hostd`):**
+  - `openmachine fork <src> <dst>` — instant CoW workspace fork (`rootfs.ext4`, `home.ext4`, and snapshot state).
+  - `openmachine checkpoint <create|list|restore|delete> <id> [name]` — named Time-Machine snapshots with ring-buffer pruning (`-max-checkpoints`).
+  - `openmachine secrets <id> --file .env` — RAM-only secret injection to `/run/openmachine/env` (never persisted to `workspace.json`, automatically cleared before snapshotting).
+  - `openmachine upload <id> <file>` — streams files into `/home/dev/Downloads` over `AF_VSOCK:5000`.
+  - `openmachine code <id>` — opens VS Code Remote-SSH directly (or prints the `vscode-remote://` URI).
+  - `openmachine start <id> --ephemeral` — auto-deletes disposable sandboxes on hibernate.
+  - Auto port previews in `openmachine-edge` via `<port>-<workspace-id>.<domain>` (e.g., `3000-demo.openmachine.dev`).
+- **Cloud Cost-Cutting (`internal/finops`, `internal/storage/archive.go`):**
+  - `openmachine finops` / `GET /v1/finops` — running vs hibernated hours, estimated USD saved (`-hourly-vcpu-rate`, `-hourly-gib-rate`), and telemetry-driven right-sizing recommendations.
+  - Office-hours `schedule:` block in `.openmachine.yaml` (`sleep_at`, `wake_at`, `timezone`, `weekends_off`).
+  - Optional Firecracker differential snapshots (`-diff-snapshots`), warm-to-cold snapshot archiving (`-cold-store-dir` / `-cold-store-url`, `-cold-after`, `openmachine archive|unarchive <id>`), pre-warmed base snapshot pool (`-golden-snapshot-dir`), and spot eviction drain (`-spot-metadata-url`, `openmachine drain`).
+- **Embedded macOS-Style Web UI (`internal/ui/`):**
+  - Served directly by `openmachine-edge` at `/` and `/ui/` with zero external dependencies.
+  - Features translucent dark/light glassmorphic chrome, swipeable Workspace Spaces, floating bottom Dock, `⌘K` Spotlight command palette, animated idle countdown ring, drag-and-drop File Bridge, Time-Machine checkpoint manager, zero-terminal App Store, live FinOps savings & right-sizing panel, and authenticated `/api/*` proxy.
+
+---
+
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE).

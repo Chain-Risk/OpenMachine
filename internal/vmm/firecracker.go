@@ -208,11 +208,19 @@ func (fc *FirecrackerClient) ColdBoot(ctx context.Context) error {
 }
 
 func (fc *FirecrackerClient) CreateSnapshot(ctx context.Context, snapshotDir string) error {
+	return fc.CreateSnapshotWithType(ctx, snapshotDir, "Full")
+}
+
+// CreateSnapshotWithType pauses the VM and writes a "Full" or "Diff" Firecracker snapshot.
+func (fc *FirecrackerClient) CreateSnapshotWithType(ctx context.Context, snapshotDir, snapshotType string) error {
+	if snapshotType != "Diff" {
+		snapshotType = "Full"
+	}
 	if err := fc.patch(ctx, "/vm", map[string]any{"state": "Paused"}); err != nil {
 		return fmt.Errorf("pause vm: %w", err)
 	}
 	if err := fc.put(ctx, "/snapshot/create", map[string]any{
-		"snapshot_type": "Full",
+		"snapshot_type": snapshotType,
 		"snapshot_path": filepath.Join(snapshotDir, "vmstate.bin"),
 		"mem_file_path": filepath.Join(snapshotDir, "mem.bin"),
 	}); err != nil {

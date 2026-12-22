@@ -15,10 +15,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/openmachine-dev/openmachine/internal/storage"
+	"github.com/openmachine-dev/openmachine/internal/ui"
 	"github.com/openmachine-dev/openmachine/internal/wsutil"
 )
 
@@ -54,9 +56,10 @@ func (e *edgeConfig) authorized(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(provided), []byte(e.AuthToken)) == 1
 }
 
-func (e *edgeConfig) extractWorkspaceID(r *http.Request) string {
+// extractWorkspaceAndPort resolves workspace ID (and optional preview port from <port>-<id>.<domain>).
+func (e *edgeConfig) extractWorkspaceAndPort(r *http.Request) (wsID string, previewPort int) {
 	if id := strings.TrimSpace(r.Header.Get("X-Workspace-ID")); id != "" {
-		return id
+		return id, 0
 	}
 	host := r.Host
 	if h, _, err := net.SplitHostPort(host); err == nil {
@@ -67,15 +70,21 @@ func (e *edgeConfig) extractWorkspaceID(r *http.Request) string {
 	if domain != "" && strings.HasSuffix(host, "."+domain) {
 		sub := strings.TrimSuffix(host, "."+domain)
 		if sub != "" && !strings.Contains(sub, ".") {
-			return sub
+			// Support <port>-<workspace-id>.<domain> live port previews (e.g. 3000-demo.openmachine.dev).
+			if portStr, rest, ok := strings.Cut(sub, "-"); ok {
+				if p, err := strconv.Atoi(portStr); err == nil && p >= 1 && p <= 65535 && storage.ValidateWorkspaceID(rest) == nil {
+					return rest, p
+				}
+			}
+			return sub, 0
 		}
 	}
 	trimmed := strings.TrimPrefix(r.URL.Path, "/")
-	if trimmed == "" || strings.HasPrefix(trimmed, "v1/") {
-		return ""
+	if trimmed == "" || strings.HasPrefix(trimmed, "v1/") || strings.HasPrefix(trimmed, "api/") || strings.HasPrefix(trimmed, "ui/") || trimmed == "ui" {
+		return "", 0
 	}
 	parts := strings.SplitN(trimmed, "/", 2)
-	return parts[0]
+	return parts[0], 0
 }
 
 func (e *edgeConfig) isUpstreamAllowed(target *url.URL) bool {
@@ -162,11 +171,37 @@ func dialHostdTunnel(sock, wsID, service string) (io.ReadWriteCloser, error) {
 
 func newEdgeHandler(cfg *edgeConfig) http.Handler {
 	hc := hostdClient(cfg.AdminSock)
+	uiHandler := ui.Handler()
+	apiProxy := &httputil.ReverseProxy{
+		Director: func(req *http.Request) {
+			req.URL.Scheme = "http"
+			req.URL.Host = "localhost"
+			req.URL.Path = "/v1" + strings.TrimPrefix(req.URL.Path, "/api")
+			req.Host = "localhost"
+		},
+		Transport: hc.Transport,
+	}
+
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))
+	})
+
+	// Embedded macOS-style Web Desktop & Cost Dashboard UI.
+	mux.Handle("/ui/", http.StripPrefix("/ui/", uiHandler))
+	mux.HandleFunc("/ui", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/ui/", http.StatusTemporaryRedirect)
+	})
+
+	// Authenticated API proxy from Web UI to hostd /v1/* endpoints.
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		if !cfg.authorized(r) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		apiProxy.ServeHTTP(w, r)
 	})
 
 	handleWS := func(w http.ResponseWriter, r *http.Request, wsID string) {
@@ -175,7 +210,7 @@ func newEdgeHandler(cfg *edgeConfig) http.Handler {
 			return
 		}
 		if wsID == "" {
-			wsID = cfg.extractWorkspaceID(r)
+			wsID, _ = cfg.extractWorkspaceAndPort(r)
 		}
 		if err := storage.ValidateWorkspaceID(wsID); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -211,14 +246,17 @@ func newEdgeHandler(cfg *edgeConfig) http.Handler {
 		handleWS(w, r, "")
 	})
 
-	// Wake-on-HTTP handler: authenticates, resolves workspace ID, wakes workspace if hibernated,
-	// and either returns JSON status or proxies to an allowlisted X-Upstream-URL.
+	// Wake-on-HTTP & live port-preview handler; serves the macOS-style UI on bare "/" requests.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		wsID, previewPort := cfg.extractWorkspaceAndPort(r)
+		if wsID == "" && (r.URL.Path == "/" || r.URL.Path == "/index.html") {
+			uiHandler.ServeHTTP(w, r)
+			return
+		}
 		if !cfg.authorized(r) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		wsID := cfg.extractWorkspaceID(r)
 		if wsID == "" {
 			http.Error(w, "missing X-Workspace-ID header, workspace subdomain, or /{workspace-id} path prefix", http.StatusBadRequest)
 			return
@@ -237,11 +275,15 @@ func newEdgeHandler(cfg *edgeConfig) http.Handler {
 		upstreamHeader := r.Header.Get("X-Upstream-URL")
 		if upstreamHeader == "" {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			resp := map[string]any{
 				"workspace_id": stateResp["id"],
 				"state":        stateResp["state"],
 				"status":       "awake",
-			})
+			}
+			if previewPort > 0 {
+				resp["preview_port"] = previewPort
+			}
+			_ = json.NewEncoder(w).Encode(resp)
 			return
 		}
 
@@ -262,10 +304,10 @@ func newEdgeHandler(cfg *edgeConfig) http.Handler {
 
 func main() {
 	var (
-		addr             = flag.String("listen", ":8090", "Edge reverse-proxy listen address")
+		addr             = flag.String("listen", ":8090", "Edge reverse-proxy & Web UI listen address")
 		adminSock        = flag.String("admin-sock", filepath.Join(os.TempDir(), "openmachine-hostd.sock"), "Host daemon UDS path")
-		authToken        = flag.String("auth-token", os.Getenv("OPENMACHINE_EDGE_TOKEN"), "Bearer token required on non-healthz requests (or OPENMACHINE_EDGE_TOKEN)")
-		domain           = flag.String("domain", "openmachine.dev", "Base domain for <workspace-id>.<domain> routing")
+		authToken        = flag.String("auth-token", os.Getenv("OPENMACHINE_EDGE_TOKEN"), "Bearer token required on non-healthz/UI-asset requests (or OPENMACHINE_EDGE_TOKEN)")
+		domain           = flag.String("domain", "openmachine.dev", "Base domain for <workspace-id>.<domain> and <port>-<id>.<domain> routing")
 		allowedUpstreams = flag.String("allowed-upstreams", "", "Comma-separated allowlist of upstream hosts or URL prefixes (empty = loopback only)")
 	)
 	flag.Parse()

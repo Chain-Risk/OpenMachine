@@ -161,3 +161,36 @@ func TestEdgeWebSocketToVsockTunnel(t *testing.T) {
 		t.Fatalf("echo mismatch: got %q, want %q", got, payload)
 	}
 }
+
+func TestEdgeUIServingPortPreviewAndAPIProxy(t *testing.T) {
+	sock := startMockHostd(t, http.StatusOK)
+	h := newEdgeHandler(&edgeConfig{
+		AdminSock: sock,
+		AuthToken: "ui-tok",
+		Domain:    "openmachine.dev",
+	})
+
+	// Bare "/" serves the embedded macOS-style UI without requiring a bearer header.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "OpenMachine") || !strings.Contains(rec.Body.String(), "Spotlight") {
+		t.Fatalf("UI root status = %d, len = %d", rec.Code, rec.Body.Len())
+	}
+
+	// <port>-<id>.<domain> resolves both workspace ID and preview port.
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "3000-demo.openmachine.dev"
+	req.Header.Set("Authorization", "Bearer ui-tok")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"preview_port":3000`) || !strings.Contains(rec.Body.String(), `"workspace_id":"demo"`) {
+		t.Fatalf("port preview status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// /api/* enforces bearer auth.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/workspaces", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauth /api/workspaces, got %d", rec.Code)
+	}
+}
