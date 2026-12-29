@@ -1,7 +1,7 @@
 # OpenMachine
 
 [![CI & KVM Smoke Test](https://github.com/Chain-Risk/OpenMachine/actions/workflows/ci.yml/badge.svg)](https://github.com/Chain-Risk/OpenMachine/actions/workflows/ci.yml)
-[![DCO & Signed Commits](https://github.com/Chain-Risk/OpenMachine/actions/workflows/dco.yml/badge.svg)](https://github.com/Chain-Risk/OpenMachine/actions/workflows/dco.yml)
+[![DCO](https://github.com/Chain-Risk/OpenMachine/actions/workflows/dco.yml/badge.svg)](https://github.com/Chain-Risk/OpenMachine/actions/workflows/dco.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Go: stdlib-only](https://img.shields.io/badge/Go-zero--external--deps-00ADD8.svg)](go.mod)
 
@@ -9,7 +9,7 @@
 
 OpenMachine runs hardware-isolated developer and desktop environments as Firecracker microVMs on Linux hosts. Each workspace combines a reproducible `glibc`-compatible Wolfi rootfs (`apko` + SPDX SBOM), a persistent `/home/dev` volume (`/dev/vdb`), sub-second snapshot-on-idle hibernation, declarative `.openmachine.yaml` policies, FinOps cost-cutting, optional Jailer sandboxing, and zero-config remote access over `AF_VSOCK` and RFC 6455 WebSockets.
 
-> **Project Maturity:** `v1.0.x` — maintained under [Chain-Risk](https://github.com/Chain-Risk) and **aligned with CNCF Sandbox standards** (open governance, Apache-2.0, DCO-2 + signed commits, SPDX SBOMs, Prow-style CI gating, reproducible benchmarks). OpenMachine is *not* currently an official CNCF project.
+> **Project Maturity:** `v1.0.x` — maintained under [Chain-Risk](https://github.com/Chain-Risk) and **aligned with CNCF Sandbox standards** (open governance, Apache-2.0, DCO-2, SPDX SBOMs, Prow-style CI gating, reproducible benchmarks). OpenMachine is *not* currently an official CNCF project.
 
 ---
 
@@ -40,7 +40,7 @@ OpenMachine runs hardware-isolated developer and desktop environments as Firecra
 | **Developer DX** | Instant CoW `fork`, Time-Machine `checkpoint` ring buffer, RAM-only `secrets` injection (`/run/openmachine/env`, wiped before snapshot), `upload`/browse/download/delete File Manager, live `apk` App Store, `code` VS Code Remote-SSH launch, `--ephemeral` sandboxes, `<port>-<id>.<domain>` live previews. |
 | **Cloud Cost-Cutting** | Snapshot-on-Idle engine (deduplicated watchdog, 60s countdown + `keep-alive`), FinOps savings meter & right-sizing advisor (`openmachine finops`), office-hours `schedule:` policy, `Diff` snapshots, cold archive offloading (local/HTTP S3/R2), golden snapshot pool, spot eviction drain. |
 | **Consumer Web Desktop** | Embedded zero-dependency macOS-style UI (`internal/ui/`) served by `openmachine-edge`: live **RFB 3.8 VNC canvas**, Simple/Pro mode toggle, glassmorphic modals, swipeable Spaces, floating Dock, `⌘K` Spotlight palette, countdown ring, File Manager, live App Store, and FinOps dashboard. |
-| **CI & Governance** | Granular split CI jobs (`gofmt`, `go vet`, `bash -n`, YAML, `govulncheck`, Rust tests, Go `-race` tests, `dev`+`desktop` builds, live KVM smoke test, aggregate summary), free open-source DCO + signature check, and Prow-style `/ok-to-test` approval bot. |
+| **CI & Governance** | Granular split CI jobs (`gofmt`, `go vet`, `bash -n`, YAML, `govulncheck`, Rust tests, Go `-race` tests, `dev`+`desktop` builds, live KVM smoke test, aggregate summary), free open-source DCO check, and Prow-style `/ok-to-test` approval bot. |
 
 ---
 
@@ -231,7 +231,7 @@ Served over `-admin-sock`: `GET /v1/workspaces`, `GET /v1/finops`, `POST /v1/hos
 
 - Threat model & hardening guide: [`docs/SECURITY.md`](docs/SECURITY.md)
 - Private vulnerability reporting: [`SECURITY.md`](SECURITY.md)
-- Zero external Go dependencies (`go.mod`), `govulncheck` in CI, SPDX SBOMs per Wolfi image, `SHA256SUMS.txt` on releases, DCO-2 + cryptographic commit signing, and Prow-style `/ok-to-test` isolation for external fork PRs.
+- Zero external Go dependencies (`go.mod`), `govulncheck` in CI, SPDX SBOMs per Wolfi image, `SHA256SUMS.txt` on releases, DCO-2 sign-off, and Prow-style `/ok-to-test` isolation for external fork PRs.
 
 ---
 
@@ -251,7 +251,7 @@ Systemd units live in [`deploy/systemd/`](deploy/systemd/). Tagging `v*` trigger
 
 ## Community, Governance & Contributing
 
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — developer guide, DCO-2 + signed commits (`git commit -s -S`), Prow `/ok-to-test` workflow
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — developer guide, DCO-2 (`git commit -s`), Prow `/ok-to-test` workflow
 - [`CONTRIBUTORS.md`](CONTRIBUTORS.md) — contributor recognition & onboarding
 - [`MAINTAINERS.md`](MAINTAINERS.md) — current maintainers & responsibilities
 - [`GOVERNANCE.md`](GOVERNANCE.md) — CNCF Sandbox-aligned roles & decision making

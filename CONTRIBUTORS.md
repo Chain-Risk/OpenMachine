@@ -25,5 +25,5 @@ Every meaningful contribution is valued equally:
 
 1. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
 2. Browse open issues (especially labeled `good first issue` or `help wanted`).
-3. Comment on the issue before starting large work, then open a PR with DCO-signed, cryptographically signed commits (`git commit -s -S`).
+3. Comment on the issue before starting large work, then open a PR with DCO-signed commits (`git commit -s`).
 4. First-time external contributors: a maintainer will comment `/ok-to-test` to approve CI checks.

@@ -11,7 +11,7 @@ This guide aligns with the organization-wide standards in [Chain-Risk/.github/CO
 ```mermaid
 flowchart LR
     FORK["1. Fork & Branch"] --> CODE["2. Code, Tests & Benchmarks"]
-    CODE --> COMMIT["3. git commit -s -S"]
+    CODE --> COMMIT["3. git commit -s"]
     COMMIT --> PR["4. Open Pull Request"]
     PR --> GATE["5. Prow Bot (/ok-to-test)"]
     GATE --> CI["6. Split CI + DCO + govulncheck"]
@@ -22,24 +22,23 @@ flowchart LR
 2. **Fork and create a focused branch** from `main`.
 3. **Keep changes minimal and cohesive** — avoid mixing unrelated refactors with behavior changes.
 4. **Add tests (and benchmarks for hot paths)** and update documentation when behavior, flags, or APIs change.
-5. **Sign and DCO-sign every commit** (see below).
+5. **DCO-sign every commit** (see below).
 6. **External PR CI Approval:** Our Prow-style bot ([`.github/workflows/prow-bot.yml`](.github/workflows/prow-bot.yml)) pauses CI on external fork PRs with `needs-ok-to-test`. A maintainer will review the diff and comment `/ok-to-test` to unlock CI checks.
 
 ---
 
-## Required Commit Standards: DCO + Signed Commits
+## Required Commit Standards: DCO Sign-off
 
-Every commit proposed for merging must satisfy **both** Chain-Risk requirements:
+Every commit proposed for merging must include a **Developer Certificate of Origin (DCO 1.1)** `Signed-off-by: Full Name <email@example.com>` trailer attesting to [developercertificate.org](https://developercertificate.org/). Validated by the [CNCF DCO-2 GitHub App](https://github.com/cncf/dco2) and [`.github/workflows/dco.yml`](.github/workflows/dco.yml).
 
-1. **Developer Certificate of Origin (DCO 1.1):** Every commit must contain a `Signed-off-by: Full Name <email@example.com>` trailer attesting to [developercertificate.org](https://developercertificate.org/). Validated by the [CNCF DCO-2 GitHub App](https://github.com/cncf/dco2) and [`.github/workflows/dco.yml`](.github/workflows/dco.yml).
-2. **Cryptographic signature:** Commits must be signed using SSH, GPG, or S/MIME and show as **Verified** on GitHub.
+Cryptographic commit signing (SSH, GPG, or S/MIME) is **optional** and not enforced by repository rulesets.
 
 ```bash
 # Create a compliant commit
-git commit -s -S -m "feat(lifecycle): describe the change"
+git commit -s -m "feat(lifecycle): describe the change"
 
-# Amend while preserving both DCO and signature
-git commit --amend -s -S --no-edit
+# Amend while preserving DCO sign-off
+git commit --amend -s --no-edit
 
 # Sign off all commits on a branch
 git rebase --signoff origin/main
@@ -95,7 +94,7 @@ All checks run as **independent jobs** in [`.github/workflows/ci.yml`](.github/w
 
 | Check | Purpose |
 | :--- | :--- |
-| `DCO & Signed Commits` | Validates `Signed-off-by` trailers and reports cryptographic verification status |
+| `DCO` | Validates `Signed-off-by` trailers |
 | `Lint, Vet & Security Checks` | `gofmt`, `go vet`, `bash -n`, workflow/apko YAML syntax, `govulncheck` |
 | `Rust Guest Agent Tests` | `cargo test --verbose` |
 | `Go Race Tests` | `go test -race -v ./...` |

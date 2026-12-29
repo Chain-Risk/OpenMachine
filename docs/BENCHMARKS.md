@@ -39,7 +39,7 @@ Measured on GitHub Actions `ubuntu-latest` (`x86_64`, nested `/dev/kvm`, Linux g
 
 | Job | Duration |
 | :--- | ---: |
-| `DCO & Signed Commits` | ~4 s |
+| `DCO` | ~4 s |
 | `Lint, Vet & Security Checks` (`gofmt`, `go vet`, `bash -n`, YAML, `govulncheck`) | 31 s |
 | `Rust Guest Agent Tests` (`7/7`) | 32 s |
 | `Go Race Tests` (`-race`) | 45 s |
