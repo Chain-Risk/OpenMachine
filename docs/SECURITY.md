@@ -47,5 +47,5 @@ This document summarizes the security boundaries, hardening flags, supply-chain 
 - **Zero External Go Dependencies:** `go.mod` contains only the Go standard library, eliminating third-party Go dependency risk.
 - **Vulnerability Scanning:** CI runs `govulncheck ./...` on the latest patched `stable` Go toolchain (`Lint, Vet & Security Checks`).
 - **SPDX SBOMs & Checksums:** Every Wolfi `dev` and `desktop` rootfs build emits `sbom-index.spdx.json`. Tagged releases include `SHA256SUMS.txt`.
-- **DCO-2 & Signed Commits:** Every PR commit is validated for `Signed-off-by:` trailers (CNCF DCO-2 + `.github/workflows/dco.yml`) and cryptographic signature status is reported in the job summary.
+- **DCO-2 Sign-off:** Every PR commit is validated for `Signed-off-by:` trailers (CNCF DCO-2 + `.github/workflows/dco.yml`). Cryptographic commit signing is optional.
 - **Untrusted Fork PR Isolation:** `.github/workflows/prow-bot.yml` handles `pull_request_target` / `issue_comment` events **without ever checking out or executing untrusted fork code**. CI jobs require either same-repo origin, maintainer association, or explicit `/ok-to-test` approval.

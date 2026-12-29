@@ -23,4 +23,4 @@ Do not include real secrets, private keys, or customer data in reports.
 
 ## Security Architecture & Hardening
 
-For our full threat model, Jailer invocation, edge authentication, SSRF allowlist, `HttpOnly` cookie WebSocket authentication, RAM-only secret wiping, DCO-2 / signed commit controls, and Prow `pull_request_target` safety guarantees, see [`docs/SECURITY.md`](docs/SECURITY.md).
+For our full threat model, Jailer invocation, edge authentication, SSRF allowlist, `HttpOnly` cookie WebSocket authentication, RAM-only secret wiping, DCO-2 sign-off controls, and Prow `pull_request_target` safety guarantees, see [`docs/SECURITY.md`](docs/SECURITY.md).
